@@ -2,14 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapa 0 (fundação) em andamento. Nenhum critério da rubrica verificado. Ver [docs/entrega.md](docs/entrega.md).
-
-## Documentos
-
-- [PROJECT_PLAN.md](PROJECT_PLAN.md) — backlog, orçamento e marcos
-- [ARCHITECTURE.md](ARCHITECTURE.md) — decisões de arquitetura, fluxo e contratos
-- [docs/entrega.md](docs/entrega.md) — rastreabilidade da rubrica e evidências
-- [docs/time-tracking.md](docs/time-tracking.md) — horas planejadas e realizadas
+> **Estado:** Etapa 0 (fundação) em andamento. Nenhum critério da rubrica verificado. Evidências serão consolidadas neste README.
 
 ## Pré-requisitos
 
