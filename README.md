@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapa 0 (fundação) em andamento. Nenhum critério da rubrica verificado. Evidências serão consolidadas neste README.
+> **Estado:** Etapa 0 (fundação: dataset, EDA e separação) implementada. Nenhum critério da rubrica verificado. Evidências serão consolidadas neste README.
 
 ## Pré-requisitos
 
@@ -11,11 +11,10 @@ Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de cré
 
 ## Setup
 
-Passo **online** (executado uma única vez por Marcelo, para resolver e baixar dependências):
+Passo **online** (uma única vez; instala exatamente as versões do `uv.lock`):
 
 ```bash
-uv lock --python 3.12
-uv sync --python 3.12
+uv sync --locked --python 3.12
 ```
 
 Passos **offline** (após o setup; validados em 2026-12-21, macOS x86_64):
@@ -31,13 +30,15 @@ Versões principais fixadas em `uv.lock` (143 pacotes): Python 3.12.2, pandas 2.
 
 > pandas está restrito a `<3`: evidently 0.7.23 importa uma API interna removida no pandas 3 (`ImportError: infer_dtype_from_object`).
 
+Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 23 passed, 5 skipped.
+
 ## Estrutura
 
 ```text
-src/credit_risk/     código do pacote
-tests/unit/          testes unitários
-tests/integration/   testes de integração (a criar)
-docs/                rastreabilidade, horas e documentação complementar
+src/credit_risk/       código do pacote (data/: carga, EDA, separação; main.py: CLI)
+tests/unit/            testes unitários com dados sintéticos
+tests/integration/     CLI e verificações no dataset real (pulados sem o arquivo)
+docs/                  documentação complementar (dataset.md)
 data/, artifacts/, reports/, logs/, mlruns/   saídas locais, fora do versionamento
 ```
 
