@@ -1,0 +1,107 @@
+# ==========================================
+# Claude Code — configuração e documentos
+# ==========================================
+/CLAUDE.md
+/CLAUDE.local.md
+/.claude/
+/.claude.json
+/AGENTS.md
+
+# ==========================================
+# Planejamento e controle interno
+# ==========================================
+/PROJECT_PLAN.md
+/ARCHITECTURE.md
+/docs/entrega.md
+/docs/time-tracking.md
+/tech-challenge-fase4-documentacao.zip
+
+# Atividades, prompts e relatórios internos
+/activities/
+/tasks/
+/prompts/
+/planning/
+/docs/internal/
+/docs/activities/
+/docs/prompts/
+/docs/planning/
+
+# ==========================================
+# Python — arquivos gerados
+# ==========================================
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# ==========================================
+# Python — testes e qualidade
+# ==========================================
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# ==========================================
+# Ambientes virtuais
+# ==========================================
+.venv/
+venv/
+.uv-cache/
+
+# ==========================================
+# Segredos e variáveis de ambiente
+# ==========================================
+.env
+.env.*
+!.env.example
+
+# ==========================================
+# Machine Learning — datasets
+# Nunca versionar dados brutos ou derivados
+# Preservar somente os arquivos .gitkeep
+# ==========================================
+/data/**
+!/data/**/
+!/data/**/.gitkeep
+
+# ==========================================
+# Machine Learning — modelos e artefatos
+# ==========================================
+/artifacts/
+*.joblib
+*.pkl
+*.pickle
+
+# ==========================================
+# MLflow — tracking e armazenamento local
+# ==========================================
+/mlruns/
+/mlartifacts/
+/mlflow.db
+/mlflow.db-*
+
+# ==========================================
+# Logs e relatórios locais
+# Publicação somente após revisão de Marcelo
+# ==========================================
+/logs/
+/reports/
+*.log
+
+# ==========================================
+# Jupyter Notebook
+# ==========================================
+.ipynb_checkpoints/
+
+# ==========================================
+# IDEs e sistema operacional
+# ==========================================
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*.swo

@@ -1,0 +1,49 @@
+[project]
+name = "credit-risk-ml-reliability"
+version = "0.1.0"
+description = "Confiabilidade de um modelo de risco de crédito: contratos de dados, drift, observabilidade e governança."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+# Versões serão fixadas via uv.lock na tarefa 0.3.
+dependencies = [
+    # evidently 0.7.23 importa API interna removida no pandas 3 (infer_dtype_from_object).
+    "pandas>=2.2,<3",
+    "numpy",
+    "scikit-learn",
+    "pandera",
+    "evidently",
+    "scipy",
+    "mlflow",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.13,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv]
+# Garante wheels também para macOS Intel (ambiente local é x86_64).
+required-environments = [
+    "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]
+
+[tool.uv.build-backend]
+# Nome do pacote difere do nome do projeto (credit_risk_ml_reliability).
+module-name = "credit_risk"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
