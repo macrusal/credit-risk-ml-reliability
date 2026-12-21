@@ -51,7 +51,70 @@ Classe positiva: `1` = inadimplência no pagamento do mês seguinte. Reproduzir 
 
 Observações:
 - Não há `PAY_1`: a sequência original pula de `PAY_0` para `PAY_2`. Mantidos os nomes originais.
-- Valores fora da codificação documentada (por exemplo, códigos não listados em `EDUCATION`, `MARRIAGE` ou `PAY_*`) **ainda não foram medidos**; serão quantificados na EDA (tarefa 0.5) antes de definir regras de contrato.
+- Valores fora da codificação documentada foram medidos na EDA (seção abaixo).
+
+## Resultados da EDA (2026-12-21)
+
+Reproduzir (saída agregada em `reports/eda/eda_summary.json`, não versionado):
+
+```bash
+uv run --offline python -m credit_risk.main eda --input "data/raw/default of credit card clients.xls"
+```
+
+### Qualidade
+
+| Medida | Valor |
+|---|---:|
+| IDs duplicados | 0 |
+| Linhas duplicadas (com ID) | 0 |
+| Linhas duplicadas sem ID (features + alvo idênticos) | 35 |
+| Linhas com features idênticas sem ID e sem alvo | 56 |
+
+Há 56 linhas cujas features repetem as de outra linha; em 35 delas o alvo também coincide. Implicação para a tarefa 0.6: se cópias ficarem em partições diferentes, há sobreposição treino/avaliação. A decisão (manter, deduplicar ou agrupar no split) será documentada na 0.6.
+
+### Códigos fora da codificação documentada
+
+| Coluna | Código: contagem (taxa de inadimplência) |
+|---|---|
+| `EDUCATION` | 0: 14 (0,00%) · 5: 280 (6,43%) · 6: 51 (15,69%) |
+| `MARRIAGE` | 0: 54 (9,26%) |
+| `PAY_0` | −2: 2.759 (13,23%) · 0: 14.737 (12,81%) |
+| `PAY_2` | −2: 3.782 · 0: 15.730 |
+| `PAY_3` | −2: 4.085 · 0: 15.764 |
+| `PAY_4` | −2: 4.348 · 0: 16.455 |
+| `PAY_5` | −2: 4.546 · 0: 16.947 |
+| `PAY_6` | −2: 4.895 · 0: 16.286 |
+
+- Em `PAY_*`, os códigos −2 e 0 não constam da documentação, mas somam cerca de 58% (`PAY_0`) a 72% (`PAY_5`) das linhas por coluna; são parte estrutural dos dados, não ruído. Sua semântica não é documentada oficialmente; não assumir interpretação.
+- O maior código observado em `PAY_*` é 8 (o código 9 documentado não ocorre).
+- `EDUCATION` 0/5/6 e `MARRIAGE` 0 somam 345 e 54 linhas. Tratamento (por exemplo, agrupar em "outros") será decidido e documentado no contrato/pré-processamento (tarefas 1.2–1.3), sem descartar linhas silenciosamente.
+- Grupos pequenos (ex.: `EDUCATION` = 0 com 14 linhas; `PAY_6` = 8 com 2 linhas) têm taxas instáveis; não interpretar.
+
+### Categorias documentadas
+
+| Coluna | Código: contagem (taxa de inadimplência) |
+|---|---|
+| `SEX` | 1: 11.888 (24,17%) · 2: 18.112 (20,78%) |
+| `EDUCATION` | 1: 10.585 (19,23%) · 2: 14.030 (23,73%) · 3: 4.917 (25,16%) · 4: 123 (5,69%) |
+| `MARRIAGE` | 1: 13.659 (23,47%) · 2: 15.964 (20,93%) · 3: 323 (26,01%) |
+| `PAY_0` | −1: 5.686 (16,78%) · 1: 3.688 (33,95%) · 2: 2.667 (69,14%) · 3–8: 463 linhas |
+
+Diferenças de taxa por `SEX`, `EDUCATION` e `MARRIAGE` são descritivas, não causais; avaliação de disparidades na etapa 4.
+
+### Numéricas
+
+| Coluna | Mín | P1 | Mediana | P99 | Máx | Negativos | Zeros |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `LIMIT_BAL` | 10.000 | 10.000 | 140.000 | 500.000 | 1.000.000 | 0 | 0 |
+| `AGE` | 21 | 22 | 34 | 60 | 79 | 0 | 0 |
+| `BILL_AMT1` | −165.580 | −81 | 22.381,5 | 350.110,68 | 964.511 | 590 | 2.008 |
+| `BILL_AMT6` | −339.603 | −331,03 | 17.071 | 279.505,06 | 961.664 | 688 | 4.020 |
+| `PAY_AMT1` | 0 | 0 | 2.100 | 66.522,18 | 873.552 | 0 | 5.249 |
+| `PAY_AMT6` | 0 | 0 | 1.500 | 82.619,05 | 528.666 | 0 | 7.173 |
+
+- `BILL_AMT1..6` têm entre 590 e 688 valores negativos por coluna (saldo credor possível); não devem ser rejeitados pelo contrato.
+- `PAY_AMT*` e `LIMIT_BAL` não têm negativos; `LIMIT_BAL` mínimo 10.000; `AGE` entre 21 e 79. Esses valores observados orientam, mas não definem sozinhos, os limites do contrato (tarefa 1.2).
+- Distribuições monetárias com cauda longa (P99 muito abaixo do máximo). Estatísticas de todas as colunas `BILL_AMT*`/`PAY_AMT*` no JSON.
 
 ## Dados pessoais e governança (resumo)
 

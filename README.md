@@ -51,6 +51,14 @@ Verificar o arquivo local (hash, 30.000 × 25, alvo binário):
 uv run --offline pytest tests/integration/test_raw_dataset.py
 ```
 
+EDA agregada (esquema, qualidade, alvo, códigos não documentados, numéricas). Exit code 0 em sucesso; 2 se o arquivo não existir ou o layout divergir:
+
+```bash
+uv run --offline python -m credit_risk.main eda --input "data/raw/default of credit card clients.xls"
+```
+
+Saída em `reports/eda/eda_summary.json` (não versionado). Principais achados em [docs/dataset.md](docs/dataset.md#resultados-da-eda-2026-12-21).
+
 ## Execução, monitoramento e drift
 
 PENDENTE (etapas 1–3).
