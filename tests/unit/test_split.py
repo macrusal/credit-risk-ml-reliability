@@ -1,29 +1,21 @@
-import numpy as np
 import pandas as pd
 import pytest
 
-from credit_risk.data.loader import FEATURE_COLUMNS, ID_COLUMN, TARGET
+from credit_risk.data.loader import ID_COLUMN, TARGET
 from credit_risk.data.split import (
     DataSplit,
     feature_group_ids,
     split_dataset,
     summarize_split,
 )
+from tests.synthetic import synthetic_raw_frame
 
 N_UNIQUE = 1_000
 N_DUPLICATES = 20
 
 
-def _synthetic(seed: int = 0) -> pd.DataFrame:
-    """1.000 linhas únicas (~25% positivas) + 20 cópias com outro ID."""
-    rng = np.random.default_rng(seed)
-    features = rng.integers(0, 10_000, size=(N_UNIQUE, len(FEATURE_COLUMNS)))
-    df = pd.DataFrame(features, columns=FEATURE_COLUMNS)
-    df[TARGET] = (rng.random(N_UNIQUE) < 0.25).astype(int)
-    copies = df.head(N_DUPLICATES).copy()
-    df = pd.concat([df, copies], ignore_index=True)
-    df.insert(0, ID_COLUMN, np.arange(1, len(df) + 1))
-    return df
+def _synthetic() -> pd.DataFrame:
+    return synthetic_raw_frame(n_unique=N_UNIQUE, n_duplicates=N_DUPLICATES)
 
 
 def _ids(split: DataSplit) -> dict[str, set[int]]:

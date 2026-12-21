@@ -30,12 +30,12 @@ Versões principais fixadas em `uv.lock` (143 pacotes): Python 3.12.2, pandas 2.
 
 > pandas está restrito a `<3`: evidently 0.7.23 importa uma API interna removida no pandas 3 (`ImportError: infer_dtype_from_object`).
 
-Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 23 passed, 5 skipped.
+Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado na Etapa 0 em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 23 passed, 5 skipped.
 
 ## Estrutura
 
 ```text
-src/credit_risk/       código do pacote (data/: carga, EDA, separação; main.py: CLI)
+src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; main.py: CLI)
 tests/unit/            testes unitários com dados sintéticos
 tests/integration/     CLI e verificações no dataset real (pulados sem o arquivo)
 docs/                  documentação complementar (dataset.md)
@@ -64,6 +64,12 @@ Separação treino/avaliação/produção 60/20/20, estratificada pelo alvo, `se
 
 ```bash
 uv run --offline pytest tests/integration/test_split_real.py
+```
+
+Gravar os conjuntos em `data/reference/`, `data/evaluation/` e `data/production/` (CSV, não versionados) com manifesto em `data/split_manifest.json`. Mesma seed gera arquivos idênticos; exit code 2 sem gravar nada em erro de entrada:
+
+```bash
+uv run --offline python -m credit_risk.main prepare --input "data/raw/default of credit card clients.xls" --seed 42
 ```
 
 ## Execução, monitoramento e drift

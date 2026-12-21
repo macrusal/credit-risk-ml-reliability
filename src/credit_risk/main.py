@@ -7,6 +7,8 @@ from pathlib import Path
 
 from credit_risk.data.eda import format_summary, run_eda
 from credit_risk.data.loader import RawSchemaError, read_raw_credit
+from credit_risk.data.prepare import MANIFEST_NAME, prepare_datasets
+from credit_risk.data.split import DEFAULT_SEED
 
 EXIT_OK = 0
 EXIT_INPUT_ERROR = 2
@@ -26,6 +28,19 @@ def _cmd_eda(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_prepare(args: argparse.Namespace) -> int:
+    try:
+        manifest = prepare_datasets(args.input, args.output_dir, seed=args.seed)
+    except (FileNotFoundError, RawSchemaError) as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    print(f"Seed: {manifest['seed']}")
+    for name, info in manifest["partitions"].items():
+        print(f"{name}: {info['rows']} linhas, taxa {info['default_rate']:.2%} -> {info['path']}")
+    print(f"Manifesto salvo em {args.output_dir / MANIFEST_NAME}")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -39,6 +54,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="destino do resumo JSON",
     )
     eda.set_defaults(func=_cmd_eda)
+
+    prepare = commands.add_parser(
+        "prepare", help="grava treino/referência, avaliação e produção + manifesto"
+    )
+    prepare.add_argument("--input", type=Path, required=True, help="arquivo .xls bruto")
+    prepare.add_argument(
+        "--output-dir", type=Path, default=Path("data"), help="diretório raiz das partições"
+    )
+    prepare.add_argument("--seed", type=int, default=DEFAULT_SEED, help="semente da separação")
+    prepare.set_defaults(func=_cmd_prepare)
     return parser
 
 

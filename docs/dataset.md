@@ -142,6 +142,22 @@ Os 52 grupos repetidos ficaram em: treino 27, avaliação 13, produção 12. Nos
 
 Reproduzir: `uv run --offline pytest tests/integration/test_split_real.py`.
 
+### Conjuntos gravados (tarefa 1.1)
+
+```bash
+uv run --offline python -m credit_risk.main prepare --input "data/raw/default of credit card clients.xls" --seed 42
+```
+
+| Arquivo (não versionado) | Uso | Linhas | SHA-256 (seed 42) |
+|---|---|---:|---|
+| `data/reference/train.csv` | treino e referência de drift | 17.996 | `157743851b321c24c48b8dc905144852e8f386d8e133b620370f92ccbf1772dc` |
+| `data/evaluation/evaluation.csv` | avaliação do baseline | 6.003 | `60505f48da7b1d6452fe9cce28980b95eb93d8d47be630a6798b67c3b82cad6a` |
+| `data/production/production.csv` | produção (holdout), base dos lotes simulados | 6.001 | `8824719623be91400dc5083dc78fa1af19f4faa67319b5f71f1f0d5e541b0482` |
+
+- CSV sem índice, 25 colunas (`ID`, features, `default`), quebra de linha LF. A produção mantém o alvo para medir desempenho; a inferência remove `default` antes de prever.
+- `data/split_manifest.json` registra seed, SHA-256 da origem, contagens/taxa e SHA-256 de cada CSV, e versões de pandas/numpy/scikit-learn.
+- Duas execuções com seed 42 geraram CSVs byte a byte idênticos (hashes acima, pandas 2.3.3, numpy 2.5.5, scikit-learn 1.10.0). Exit code 2 sem gravar nada se a entrada não existir ou o layout divergir.
+
 ### Regras contra vazamento
 
 - Ajuste de imputação, encoding, scaler e modelo: **somente no treino**.
