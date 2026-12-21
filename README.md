@@ -35,10 +35,10 @@ Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquiv
 ## Estrutura
 
 ```text
-src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; main.py: CLI)
+src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; modeling/: treino e métricas; main.py: CLI)
 tests/unit/            testes unitários com dados sintéticos
 tests/integration/     CLI e verificações no dataset real (pulados sem o arquivo)
-docs/                  documentação complementar (dataset.md, contracts.md)
+docs/                  documentação complementar (dataset.md, contracts.md, model.md)
 data/, artifacts/, reports/, logs/, mlruns/   saídas locais, fora do versionamento
 ```
 
@@ -81,6 +81,16 @@ uv run --offline python -m credit_risk.main validate --input data/reference/trai
 ```
 
 Exit code 0 = válido, 3 = violação de contrato, 2 = erro de entrada.
+
+## Baseline
+
+Regressão logística congelada (scikit-learn), com one-hot nas categorias fixas do contrato e padronização das numéricas. `SEX`, `MARRIAGE` e `AGE` ficam fora do modelo, mas permanecem nos dados para auditoria. Treino e avaliação passam pelo contrato antes do ajuste (exit 3 sem treinar se inválidos). Ajuste somente no treino; threshold 0,5. Ficha completa em [docs/model.md](docs/model.md).
+
+```bash
+uv run --offline python -m credit_risk.main train --data-dir data --output-dir artifacts/model --seed 42
+```
+
+Avaliação (6.003 linhas, seed 42): ROC-AUC 0,7587, average precision 0,5219, precision 0,6714, recall 0,3572, F1 0,4663. O modelo (`artifacts/model/`, não versionado) só é carregado se o SHA-256 conferir com os metadados.
 
 ## Execução, monitoramento e drift
 
