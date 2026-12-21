@@ -1,0 +1,79 @@
+# credit-risk-ml-reliability
+
+Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
+
+> **Estado:** Etapa 0 (fundação: dataset, EDA e separação) implementada. Nenhum critério da rubrica verificado. Evidências serão consolidadas neste README.
+
+## Pré-requisitos
+
+- Python 3.12 (`requires-python = ">=3.12,<3.13"`)
+- [uv](https://docs.astral.sh/uv/)
+
+## Setup
+
+Passo **online** (uma única vez; instala exatamente as versões do `uv.lock`):
+
+```bash
+uv sync --locked --python 3.12
+```
+
+Passos **offline** (após o setup; validados em 2026-12-21, macOS x86_64):
+
+```bash
+uv run --offline pytest
+uv run --offline ruff check .
+uv lock --offline --check
+uv sync --offline --locked --dry-run
+```
+
+Versões principais fixadas em `uv.lock` (143 pacotes): Python 3.12.2, pandas 2.3.3, numpy 2.5.5, scikit-learn 1.10.0, pandera 0.37.1, evidently 0.7.23, scipy 1.18.1, mlflow 3.19.0, xlrd 2.0.2, pytest 9.2.0, ruff 0.17.8.
+
+> pandas está restrito a `<3`: evidently 0.7.23 importa uma API interna removida no pandas 3 (`ImportError: infer_dtype_from_object`).
+
+Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 23 passed, 5 skipped.
+
+## Estrutura
+
+```text
+src/credit_risk/       código do pacote (data/: carga, EDA, separação; main.py: CLI)
+tests/unit/            testes unitários com dados sintéticos
+tests/integration/     CLI e verificações no dataset real (pulados sem o arquivo)
+docs/                  documentação complementar (dataset.md)
+data/, artifacts/, reports/, logs/, mlruns/   saídas locais, fora do versionamento
+```
+
+## Dataset
+
+UCI Default of Credit Card Clients (id 350), licença CC BY 4.0. Dados brutos não versionados: baixar em https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients e colocar o zip e o `.xls` extraído em `data/raw/`. Origem, SHA-256, medições e dicionário em [docs/dataset.md](docs/dataset.md).
+
+Verificar o arquivo local (hash, 30.000 × 25, alvo binário):
+
+```bash
+uv run --offline pytest tests/integration/test_raw_dataset.py
+```
+
+EDA agregada (esquema, qualidade, alvo, códigos não documentados, numéricas). Exit code 0 em sucesso; 2 se o arquivo não existir ou o layout divergir:
+
+```bash
+uv run --offline python -m credit_risk.main eda --input "data/raw/default of credit card clients.xls"
+```
+
+Saída em `reports/eda/eda_summary.json` (não versionado). Principais achados em [docs/dataset.md](docs/dataset.md#resultados-da-eda-2026-12-21).
+
+Separação treino/avaliação/produção 60/20/20, estratificada pelo alvo, `seed = 42`, sem dividir linhas com features repetidas entre partições (nenhuma linha removida). Contagens, regras contra vazamento e limites dos dados em [docs/dataset.md](docs/dataset.md#estratégia-de-separação-tarefa-06). Verificar:
+
+```bash
+uv run --offline pytest tests/integration/test_split_real.py
+```
+
+## Execução, monitoramento e drift
+
+PENDENTE (etapas 1–3).
+
+## Governança (LGPD) e causalidade
+
+PENDENTE (etapa 4).
+
+## Vídeo STAR
+
+PENDENTE (Marcelo).
