@@ -27,7 +27,7 @@ uv lock --offline --check
 uv sync --offline --locked --dry-run
 ```
 
-Versões principais fixadas em `uv.lock` (142 pacotes): Python 3.12.2, pandas 2.3.3, numpy 2.5.5, scikit-learn 1.10.0, pandera 0.37.1, evidently 0.7.23, scipy 1.18.1, mlflow 3.19.0, pytest 9.2.0, ruff 0.17.8.
+Versões principais fixadas em `uv.lock` (143 pacotes): Python 3.12.2, pandas 2.3.3, numpy 2.5.5, scikit-learn 1.10.0, pandera 0.37.1, evidently 0.7.23, scipy 1.18.1, mlflow 3.19.0, xlrd 2.0.2, pytest 9.2.0, ruff 0.17.8.
 
 > pandas está restrito a `<3`: evidently 0.7.23 importa uma API interna removida no pandas 3 (`ImportError: infer_dtype_from_object`).
 
@@ -43,7 +43,13 @@ data/, artifacts/, reports/, logs/, mlruns/   saídas locais, fora do versioname
 
 ## Dataset
 
-PENDENTE (tarefa 0.4). Candidato: UCI Default of Credit Card Clients; origem, licença e hash a validar.
+UCI Default of Credit Card Clients (id 350), licença CC BY 4.0. Dados brutos não versionados: baixar em https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients e colocar o zip e o `.xls` extraído em `data/raw/`. Origem, SHA-256, medições e dicionário em [docs/dataset.md](docs/dataset.md).
+
+Verificar o arquivo local (hash, 30.000 × 25, alvo binário):
+
+```bash
+uv run --offline pytest tests/integration/test_raw_dataset.py
+```
 
 ## Execução, monitoramento e drift
 

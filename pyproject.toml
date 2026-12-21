@@ -14,6 +14,8 @@ dependencies = [
     "evidently",
     "scipy",
     "mlflow",
+    # Leitura do .xls original da UCI (formato Excel 97-2003).
+    "xlrd>=2.0.1",
 ]
 
 [dependency-groups]

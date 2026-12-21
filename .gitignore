@@ -68,6 +68,11 @@ venv/
 !/data/**/
 !/data/**/.gitkeep
 
+# Proteção extra: arquivos de dados fora de data/
+*.xls
+*.xlsx
+*.zip
+
 # ==========================================
 # Machine Learning — modelos e artefatos
 # ==========================================
