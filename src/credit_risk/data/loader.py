@@ -51,6 +51,13 @@ def standardize_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df.rename(columns={RAW_TARGET: TARGET})
 
 
+def read_batch_csv(path: Path) -> pd.DataFrame:
+    """Lê um lote CSV sem conversão de tipos; tipos inesperados ficam para o contrato."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Lote não encontrado: {path}")
+    return pd.read_csv(path)
+
+
 def read_raw_credit(path: Path) -> pd.DataFrame:
     """Lê o .xls original; a 1ª linha (X1..X23, Y) é descartada e a 2ª vira cabeçalho."""
     if not path.is_file():
