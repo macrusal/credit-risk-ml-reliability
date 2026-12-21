@@ -1,0 +1,145 @@
+# credit-risk-ml-reliability
+
+Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
+
+> **Estado:** Etapas 0 (fundação) e 1 (baseline e contratos) implementadas. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Evidências consolidadas neste README e em `docs/`.
+
+## Pré-requisitos
+
+- Python 3.12 (`requires-python = ">=3.12,<3.13"`)
+- [uv](https://docs.astral.sh/uv/)
+
+## Setup
+
+Passo **online** (uma única vez; instala exatamente as versões do `uv.lock`):
+
+```bash
+uv sync --locked --python 3.12
+```
+
+Passos **offline** (após o setup; validados em 2026-12-21, macOS x86_64):
+
+```bash
+uv run --offline pytest
+uv run --offline ruff check .
+uv lock --offline --check
+uv sync --offline --locked --dry-run
+```
+
+Versões principais fixadas em `uv.lock` (143 pacotes): Python 3.12.2, pandas 2.3.3, numpy 2.5.5, scikit-learn 1.10.0, pandera 0.37.1, evidently 0.7.23, scipy 1.18.1, mlflow 3.19.0, xlrd 2.0.2, pytest 9.2.0, ruff 0.17.8.
+
+> pandas está restrito a `<3`: evidently 0.7.23 importa uma API interna removida no pandas 3 (`ImportError: infer_dtype_from_object`).
+
+Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado ao fim da Etapa 1 em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 137 passed, 13 skipped. Com o dataset local: 150 passed.
+
+## Fluxo completo (Etapa 1)
+
+Executado do zero em diretório isolado em 2026-12-21; os arquivos gerados tiveram os mesmos SHA-256 documentados em [docs/dataset.md](docs/dataset.md) e [docs/contracts.md](docs/contracts.md), e as mesmas métricas de [docs/model.md](docs/model.md).
+
+| # | Comando (`uv run --offline python -m credit_risk.main …`) | Exit | Resultado |
+|---|---|---:|---|
+| 1 | `eda --input "data/raw/default of credit card clients.xls"` | 0 | resumo agregado em `reports/eda/` |
+| 2 | `prepare --input "data/raw/default of credit card clients.xls" --seed 42` | 0 | 17.996 / 6.003 / 6.001 linhas + manifesto |
+| 3 | `validate --input data/reference/train.csv --contract training` | 0 | VÁLIDO |
+| 4 | `train --data-dir data --output-dir artifacts/model --seed 42` | 0 | avaliação ROC-AUC 0,7587 |
+| 5 | `make-invalid --input data/production/production.csv --output data/production/invalid.csv --seed 42` | 0 | 200 linhas, 5 tipos de violação |
+| 6 | `predict --input data/production/invalid.csv --model-dir artifacts/model` | **3** | inferência bloqueada, nenhuma predição gravada |
+| 7 | `predict --input data/production/production.csv --model-dir artifacts/model` | 0 | 6.001 predições em `data/predictions/` |
+
+Exit codes da CLI: 0 sucesso, 2 erro de entrada, 3 violação de contrato, 4 erro de integridade/metadados/carga do modelo.
+
+## Integração contínua (Quality Gate)
+
+Workflow `.github/workflows/ci.yml`, job **Quality Gate**, executado em Pull Requests para `dev` e `main` e em pushes nessas branches:
+
+1. Checkout sem persistir credenciais; uv 0.12.13 e Python 3.12 via `astral-sh/setup-uv`.
+2. `uv lock --check`: falha se o `uv.lock` estiver desatualizado, sem modificá-lo.
+3. `uv sync --locked`: instala exatamente as versões do lockfile.
+4. `ruff check .` e `ruff format --check src tests`.
+5. `pytest -rs`: sem o dataset real, os testes que dependem dele são pulados e o motivo ("dataset bruto ausente em data/raw") aparece no log.
+
+Permissões somente leitura (`contents: read`); actions fixadas por SHA de commit com comentário da versão; nenhum download de dados, segredo, upload de artefato, publicação de modelo ou deploy. Essas salvaguardas são verificadas por `tests/unit/test_ci_workflow.py`.
+
+## Estrutura
+
+```text
+src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; modeling/: treino, métricas e predição; simulation/: lote inválido; main.py: CLI)
+tests/unit/            testes unitários com dados sintéticos
+tests/integration/     CLI e verificações no dataset real (pulados sem o arquivo)
+.github/workflows/     CI (Quality Gate)
+docs/                  documentação complementar (dataset.md, contracts.md, model.md)
+data/, artifacts/, reports/, logs/, mlruns/   saídas locais, fora do versionamento
+```
+
+## Dataset
+
+UCI Default of Credit Card Clients (id 350), licença CC BY 4.0. Dados brutos não versionados: baixar em https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients e colocar o zip e o `.xls` extraído em `data/raw/`. Origem, SHA-256, medições e dicionário em [docs/dataset.md](docs/dataset.md).
+
+Verificar o arquivo local (hash, 30.000 × 25, alvo binário):
+
+```bash
+uv run --offline pytest tests/integration/test_raw_dataset.py
+```
+
+EDA agregada (esquema, qualidade, alvo, códigos não documentados, numéricas). Exit code 0 em sucesso; 2 se o arquivo não existir ou o layout divergir:
+
+```bash
+uv run --offline python -m credit_risk.main eda --input "data/raw/default of credit card clients.xls"
+```
+
+Saída em `reports/eda/eda_summary.json` (não versionado). Principais achados em [docs/dataset.md](docs/dataset.md#resultados-da-eda-2026-12-21).
+
+Separação treino/avaliação/produção 60/20/20, estratificada pelo alvo, `seed = 42`, sem dividir linhas com features repetidas entre partições (nenhuma linha removida). Contagens, regras contra vazamento e limites dos dados em [docs/dataset.md](docs/dataset.md#estratégia-de-separação-tarefa-06). Verificar:
+
+```bash
+uv run --offline pytest tests/integration/test_split_real.py
+```
+
+Gravar os conjuntos em `data/reference/`, `data/evaluation/` e `data/production/` (CSV, não versionados) com manifesto em `data/split_manifest.json`. Mesma seed gera arquivos idênticos; exit code 2 sem gravar nada em erro de entrada:
+
+```bash
+uv run --offline python -m credit_risk.main prepare --input "data/raw/default of credit card clients.xls" --seed 42
+```
+
+## Contratos de dados
+
+Contratos Pandera `training` (alvo obrigatório) e `inference` (alvo opcional) com 12 regras rígidas: colunas obrigatórias e sem extras, tipo `int64` sem coerção, sem nulos, lote não vazio, `ID` único, `LIMIT_BAL` e `AGE` > 0 e domínios de `SEX`, `EDUCATION`, `MARRIAGE`, `PAY_*` e alvo. Códigos não documentados da EDA são preservados; não há limites derivados da faixa observada, para que dados válidos com drift passem. O lote é aceito ou rejeitado inteiro, com relatório agregado sem valores nem IDs. Detalhes e evidências em [docs/contracts.md](docs/contracts.md).
+
+```bash
+uv run --offline python -m credit_risk.main validate --input data/reference/train.csv --contract training
+```
+
+Exit code 0 = válido, 3 = violação de contrato, 2 = erro de entrada.
+
+## Baseline
+
+Regressão logística congelada (scikit-learn), com one-hot nas categorias fixas do contrato e padronização das numéricas. `SEX`, `MARRIAGE` e `AGE` ficam fora do modelo, mas permanecem nos dados para auditoria. Treino e avaliação passam pelo contrato antes do ajuste (exit 3 sem treinar se inválidos). Ajuste somente no treino; threshold 0,5. Ficha completa em [docs/model.md](docs/model.md).
+
+```bash
+uv run --offline python -m credit_risk.main train --data-dir data --output-dir artifacts/model --seed 42
+```
+
+Avaliação (6.003 linhas, seed 42): ROC-AUC 0,7587, average precision 0,5219, precision 0,6714, recall 0,3572, F1 0,4663. O modelo (`artifacts/model/`, não versionado) só é carregado se o SHA-256 conferir com os metadados.
+
+## Bloqueio da inferência
+
+Gerar o lote inválido de demonstração (200 linhas da produção, seed 42, 5 tipos de violação; manifesto ao lado) e tentar prever com ele (requer o modelo treinado acima):
+
+```bash
+uv run --offline python -m credit_risk.main make-invalid --input data/production/production.csv --output data/production/invalid.csv --seed 42
+uv run --offline python -m credit_risk.main predict --input data/production/invalid.csv --model-dir artifacts/model
+```
+
+O `predict` valida o lote **antes** de carregar o modelo: o lote inválido termina com exit 3, relatório agregado e nenhum arquivo de predições (testes com mocks comprovam que o modelo não é carregado nem chamado). Com `data/production/production.csv` o resultado é exit 0 e `data/predictions/production_predictions.csv` (`ID`, `score`, `prediction`; não versionado). Detalhes em [docs/contracts.md](docs/contracts.md#bloqueio-da-inferência-tarefa-14).
+
+## Drift e monitoramento
+
+PENDENTE (etapas 2–3).
+
+## Governança (LGPD) e causalidade
+
+PENDENTE (etapa 4).
+
+## Vídeo STAR
+
+PENDENTE (Marcelo).
