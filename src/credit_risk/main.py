@@ -2,16 +2,21 @@
 
 import argparse
 import json
+import logging
 import sys
 from pathlib import Path
 
+import pandas as pd
+
 from credit_risk.data.eda import format_summary, run_eda
-from credit_risk.data.loader import RawSchemaError, read_raw_credit
+from credit_risk.data.loader import RawSchemaError, read_batch_csv, read_raw_credit
 from credit_risk.data.prepare import MANIFEST_NAME, prepare_datasets
 from credit_risk.data.split import DEFAULT_SEED
+from credit_risk.validation.contracts import SCHEMAS, TRAINING, validate_batch
 
 EXIT_OK = 0
 EXIT_INPUT_ERROR = 2
+EXIT_CONTRACT_VIOLATION = 3
 
 
 def _cmd_eda(args: argparse.Namespace) -> int:
@@ -41,6 +46,17 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_validate(args: argparse.Namespace) -> int:
+    try:
+        df = read_batch_csv(args.input)
+    except (FileNotFoundError, pd.errors.EmptyDataError, pd.errors.ParserError) as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    report = validate_batch(df, args.contract)
+    print(report.summary())
+    return EXIT_OK if report.valid else EXIT_CONTRACT_VIOLATION
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -64,6 +80,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     prepare.add_argument("--seed", type=int, default=DEFAULT_SEED, help="semente da separação")
     prepare.set_defaults(func=_cmd_prepare)
+
+    validate = commands.add_parser(
+        "validate", help="valida um lote CSV contra o contrato (exit 3 se inválido)"
+    )
+    validate.add_argument("--input", type=Path, required=True, help="lote CSV")
+    validate.add_argument(
+        "--contract", choices=sorted(SCHEMAS), default=TRAINING, help="contrato a aplicar"
+    )
+    validate.set_defaults(func=_cmd_validate)
     return parser
 
 
@@ -73,4 +98,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     sys.exit(main())

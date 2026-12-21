@@ -35,10 +35,10 @@ Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquiv
 ## Estrutura
 
 ```text
-src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; main.py: CLI)
+src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; main.py: CLI)
 tests/unit/            testes unitários com dados sintéticos
 tests/integration/     CLI e verificações no dataset real (pulados sem o arquivo)
-docs/                  documentação complementar (dataset.md)
+docs/                  documentação complementar (dataset.md, contracts.md)
 data/, artifacts/, reports/, logs/, mlruns/   saídas locais, fora do versionamento
 ```
 
@@ -71,6 +71,16 @@ Gravar os conjuntos em `data/reference/`, `data/evaluation/` e `data/production/
 ```bash
 uv run --offline python -m credit_risk.main prepare --input "data/raw/default of credit card clients.xls" --seed 42
 ```
+
+## Contratos de dados
+
+Contratos Pandera `training` (alvo obrigatório) e `inference` (alvo opcional) com 12 regras rígidas: colunas obrigatórias e sem extras, tipo `int64` sem coerção, sem nulos, lote não vazio, `ID` único, `LIMIT_BAL` e `AGE` > 0 e domínios de `SEX`, `EDUCATION`, `MARRIAGE`, `PAY_*` e alvo. Códigos não documentados da EDA são preservados; não há limites derivados da faixa observada, para que dados válidos com drift passem. O lote é aceito ou rejeitado inteiro, com relatório agregado sem valores nem IDs. Detalhes e evidências em [docs/contracts.md](docs/contracts.md).
+
+```bash
+uv run --offline python -m credit_risk.main validate --input data/reference/train.csv --contract training
+```
+
+Exit code 0 = válido, 3 = violação de contrato, 2 = erro de entrada.
 
 ## Execução, monitoramento e drift
 
