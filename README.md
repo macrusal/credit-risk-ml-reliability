@@ -48,12 +48,25 @@ Executado do zero em diretório isolado em 2026-12-21; os arquivos gerados tiver
 
 Exit codes da CLI: 0 sucesso, 2 erro de entrada, 3 violação de contrato, 4 erro de integridade/metadados/carga do modelo.
 
+## Integração contínua (Quality Gate)
+
+Workflow `.github/workflows/ci.yml`, job **Quality Gate**, executado em Pull Requests para `dev` e `main` e em pushes nessas branches:
+
+1. Checkout sem persistir credenciais; uv 0.12.13 e Python 3.12 via `astral-sh/setup-uv`.
+2. `uv lock --check`: falha se o `uv.lock` estiver desatualizado, sem modificá-lo.
+3. `uv sync --locked`: instala exatamente as versões do lockfile.
+4. `ruff check .` e `ruff format --check src tests`.
+5. `pytest -rs`: sem o dataset real, os testes que dependem dele são pulados e o motivo ("dataset bruto ausente em data/raw") aparece no log.
+
+Permissões somente leitura (`contents: read`); actions fixadas por SHA de commit com comentário da versão; nenhum download de dados, segredo, upload de artefato, publicação de modelo ou deploy. Essas salvaguardas são verificadas por `tests/unit/test_ci_workflow.py`.
+
 ## Estrutura
 
 ```text
 src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; modeling/: treino, métricas e predição; simulation/: lote inválido; main.py: CLI)
 tests/unit/            testes unitários com dados sintéticos
 tests/integration/     CLI e verificações no dataset real (pulados sem o arquivo)
+.github/workflows/     CI (Quality Gate)
 docs/                  documentação complementar (dataset.md, contracts.md, model.md)
 data/, artifacts/, reports/, logs/, mlruns/   saídas locais, fora do versionamento
 ```
