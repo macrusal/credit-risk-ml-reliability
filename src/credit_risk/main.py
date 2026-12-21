@@ -12,7 +12,14 @@ from credit_risk.data.eda import format_summary, run_eda
 from credit_risk.data.loader import RawSchemaError, read_batch_csv, read_raw_credit
 from credit_risk.data.prepare import MANIFEST_NAME, PARTITION_PATHS, prepare_datasets
 from credit_risk.data.split import DEFAULT_SEED
-from credit_risk.modeling.train import METADATA_FILE, save_model, train_baseline
+from credit_risk.modeling.predict import default_output_path, run_inference, write_predictions
+from credit_risk.modeling.train import (
+    METADATA_FILE,
+    ModelLoadError,
+    save_model,
+    train_baseline,
+)
+from credit_risk.simulation.invalid_batch import manifest_path, write_invalid_batch
 from credit_risk.validation.contracts import (
     SCHEMAS,
     TRAINING,
@@ -23,6 +30,8 @@ from credit_risk.validation.contracts import (
 EXIT_OK = 0
 EXIT_INPUT_ERROR = 2
 EXIT_CONTRACT_VIOLATION = 3
+EXIT_MODEL_ERROR = 4
+CSV_READ_ERRORS = (FileNotFoundError, pd.errors.EmptyDataError, pd.errors.ParserError)
 
 
 def _cmd_eda(args: argparse.Namespace) -> int:
@@ -55,7 +64,7 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
 def _cmd_validate(args: argparse.Namespace) -> int:
     try:
         df = read_batch_csv(args.input)
-    except (FileNotFoundError, pd.errors.EmptyDataError, pd.errors.ParserError) as exc:
+    except CSV_READ_ERRORS as exc:
         print(f"Erro de entrada: {exc}", file=sys.stderr)
         return EXIT_INPUT_ERROR
     report = validate_batch(df, args.contract)
@@ -67,7 +76,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
     data_files = {name: args.data_dir / PARTITION_PATHS[name] for name in ("train", "evaluation")}
     try:
         frames = {name: read_batch_csv(path) for name, path in data_files.items()}
-    except (FileNotFoundError, pd.errors.EmptyDataError, pd.errors.ParserError) as exc:
+    except CSV_READ_ERRORS as exc:
         print(f"Erro de entrada: {exc}", file=sys.stderr)
         return EXIT_INPUT_ERROR
     try:
@@ -83,6 +92,50 @@ def _cmd_train(args: argparse.Namespace) -> int:
             f"(threshold {m['threshold']}, {m['rows']} linhas)"
         )
     print(f"Modelo e metadados salvos em {args.output_dir} ({METADATA_FILE})")
+    return EXIT_OK
+
+
+def _cmd_make_invalid(args: argparse.Namespace) -> int:
+    try:
+        source = read_batch_csv(args.input)
+    except CSV_READ_ERRORS as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    try:
+        manifest = write_invalid_batch(args.input, source, args.output, seed=args.seed)
+    except ContractViolationError as exc:
+        print(f"Origem inválida; nada gerado:\n{exc.report.summary()}", file=sys.stderr)
+        return EXIT_CONTRACT_VIOLATION
+    except ValueError as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    print(f"Lote inválido: {manifest['rows']} linhas, seed {manifest['seed']} -> {args.output}")
+    for change, count in manifest["injected"].items():
+        print(f"  injetado: {change} x{count}")
+    print(f"Manifesto salvo em {manifest_path(args.output)}")
+    return EXIT_OK
+
+
+def _cmd_predict(args: argparse.Namespace) -> int:
+    output = args.output or default_output_path(args.input)
+    try:
+        df = read_batch_csv(args.input)
+    except CSV_READ_ERRORS as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    try:
+        predictions = run_inference(df, args.model_dir)
+    except ContractViolationError as exc:
+        print(f"Inferência bloqueada pelo contrato:\n{exc.report.summary()}", file=sys.stderr)
+        return EXIT_CONTRACT_VIOLATION
+    except ModelLoadError as exc:
+        print(f"Erro no modelo: {exc}", file=sys.stderr)
+        return EXIT_MODEL_ERROR
+    write_predictions(predictions, output)
+    print(
+        f"Predições: {len(predictions)} linhas, taxa prevista "
+        f"{predictions['prediction'].mean():.2%} -> {output}"
+    )
     return EXIT_OK
 
 
@@ -128,6 +181,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     train.add_argument("--seed", type=int, default=DEFAULT_SEED, help="semente do modelo")
     train.set_defaults(func=_cmd_train)
+
+    make_invalid = commands.add_parser(
+        "make-invalid", help="gera lote inválido reproduzível a partir de um lote válido"
+    )
+    make_invalid.add_argument("--input", type=Path, required=True, help="lote CSV válido")
+    make_invalid.add_argument(
+        "--output",
+        type=Path,
+        default=Path("data/production/invalid.csv"),
+        help="destino do lote inválido",
+    )
+    make_invalid.add_argument("--seed", type=int, default=DEFAULT_SEED, help="semente")
+    make_invalid.set_defaults(func=_cmd_make_invalid)
+
+    predict = commands.add_parser(
+        "predict", help="valida o lote e prevê (exit 3 contrato, 4 modelo)"
+    )
+    predict.add_argument("--input", type=Path, required=True, help="lote CSV")
+    predict.add_argument(
+        "--model-dir", type=Path, default=Path("artifacts/model"), help="modelo e metadados"
+    )
+    predict.add_argument(
+        "--output", type=Path, default=None, help="destino (padrão: data/predictions/)"
+    )
+    predict.set_defaults(func=_cmd_predict)
     return parser
 
 

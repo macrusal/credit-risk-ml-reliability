@@ -72,6 +72,72 @@ uv run --offline python -m credit_risk.main validate --input <lote.csv> --contra
 | 2 | erro de entrada (arquivo inexistente, vazio ou ilegível) |
 | 3 | violação de contrato |
 
+## Bloqueio da inferência (tarefa 1.4)
+
+### Lote inválido de demonstração
+
+```bash
+uv run --offline python -m credit_risk.main make-invalid --input data/production/production.csv --output data/production/invalid.csv --seed 42
+```
+
+A origem é validada pelo contrato `inference` **antes** da injeção (exit 3 sem gerar nada se inválida). São sorteadas 200 linhas (seed 42) e alteradas linhas distintas. O manifesto `data/production/invalid_manifest.json` registra seed, SHA-256 da origem e do lote, e as alterações **injetadas**; o relatório do Pandera conta **ocorrências**, que podem ser maiores:
+
+| Alteração injetada | Linhas | Ocorrências reportadas pelo contrato |
+|---|---:|---|
+| `EDUCATION` = 7 | 5 | `domain` EDUCATION: 5 |
+| `LIMIT_BAL` = −1 | 5 | `positive` LIMIT_BAL: 5 |
+| `PAY_AMT1` nulo | 5 | `not_null` PAY_AMT1: 5 **e** `dtype` PAY_AMT1: 5 (a coluna vira float) |
+| ID duplicado | 2 pares | `unique` ID: 4 (as 4 linhas envolvidas) |
+| coluna extra `SCORE_EXTERNO` | 1 coluna | `unexpected_column` SCORE_EXTERNO: 1 |
+
+Duas gerações com seed 42 produziram o mesmo arquivo: SHA-256 `434c813cc7094a43631943f84fe9451a06da561143d9a3c324806fb6f9dc9878`.
+
+### Comando `predict`
+
+```bash
+uv run --offline python -m credit_risk.main predict --input <lote.csv> --model-dir artifacts/model [--output <arquivo>]
+```
+
+Ordem garantida (`src/credit_risk/modeling/predict.py`):
+
+1. Remove **apenas** a coluna-alvo conhecida (`default`), se existir; colunas inesperadas não são removidas.
+2. Valida o lote com o contrato `inference`. Inválido → exit 3; **o modelo não é carregado, `predict_scores` não é chamado e nenhum arquivo é criado ou sobrescrito.**
+3. Lê o threshold de `metadata.json` e carrega o modelo verificando o SHA-256 **antes** da desserialização. Metadados ausentes/ilegíveis/incompletos, modelo ausente, hash divergente ou falha de desserialização → exit 4.
+4. Calcula a probabilidade da classe positiva (1 = inadimplência, localizada em `classes_`) e grava `ID`, `score`, `prediction` em `data/predictions/<lote>_predictions.csv` (padrão; não versionado) via arquivo temporário + `replace`.
+
+| Exit code | Significado |
+|---:|---|
+| 0 | predições gravadas |
+| 2 | erro de entrada (lote inexistente, vazio ou ilegível) |
+| 3 | violação de contrato — inferência bloqueada |
+| 4 | erro de integridade, metadados ou carga do modelo |
+
+Prova de não chamada (`tests/unit/test_predict.py`): `load_model` e `predict_scores` são substituídos por mocks com `wraps`; para lotes inválidos (coluna extra, domínio, nulo, vazio) nenhum dos dois é chamado; para lote válido, ambos são chamados uma vez. Testes de CLI em diretórios temporários confirmam que execuções com exit 3 e 4 não criam nem alteram um arquivo de predições preexistente.
+
+### Evidências com dados reais (2026-12-21)
+
+| Execução | Exit | Resultado |
+|---|---:|---|
+| `make-invalid` (produção → `invalid.csv`) | 0 | 200 linhas, 5 tipos de alteração; origem validada (6.001 linhas) |
+| `predict --input data/production/invalid.csv` | **3** | 6 violações agregadas (tabela acima); `data/predictions/invalid_predictions.csv` **não** criado |
+| `predict --input data/production/production.csv` | 0 | 6.001 predições, threshold 0,5, taxa prevista 10,95% |
+| `predict` com cópia adulterada do modelo (em `build/`) | **4** | "SHA-256 do modelo não confere"; nenhuma saída |
+| `predict` com lote inexistente | 2 | "Lote não encontrado" |
+
+Saída real do lote inválido (apenas agregados, sem IDs nem valores):
+
+```text
+WARNING credit_risk.modeling.predict inferencia=bloqueada motivo=contrato linhas=200 violacoes=6
+Inferência bloqueada pelo contrato:
+Contrato inference: INVÁLIDO (200 linhas)
+  regra=domain coluna=EDUCATION falhas=5
+  regra=unique coluna=ID falhas=4
+  regra=positive coluna=LIMIT_BAL falhas=5
+  regra=dtype coluna=PAY_AMT1 falhas=5
+  regra=not_null coluna=PAY_AMT1 falhas=5
+  regra=unexpected_column coluna=SCORE_EXTERNO falhas=1
+```
+
 ## Evidências (2026-12-21)
 
 | Lote | Contrato | Resultado |

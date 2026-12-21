@@ -20,7 +20,7 @@ from credit_risk.data.preprocessing import (
     build_preprocessor,
     model_input,
 )
-from credit_risk.modeling.evaluate import compute_metrics
+from credit_risk.modeling.evaluate import POSITIVE_CLASS, compute_metrics
 from credit_risk.validation.contracts import CATEGORICAL_DOMAINS, TRAINING, assert_valid
 
 THRESHOLD = 0.5
@@ -28,7 +28,11 @@ MODEL_FILE = "baseline.joblib"
 METADATA_FILE = "metadata.json"
 
 
-class ModelIntegrityError(RuntimeError):
+class ModelLoadError(RuntimeError):
+    """Modelo ou metadados ausentes, inválidos ou impossíveis de carregar."""
+
+
+class ModelIntegrityError(ModelLoadError):
     """Arquivo do modelo não corresponde ao SHA-256 registrado nos metadados."""
 
 
@@ -48,7 +52,9 @@ def build_pipeline(seed: int) -> Pipeline:
 
 
 def predict_scores(pipeline: Pipeline, df: pd.DataFrame) -> Any:
-    return pipeline.predict_proba(model_input(df))[:, 1]
+    """Probabilidade da classe positiva (inadimplência), localizada em `classes_`."""
+    positive_index = list(pipeline.classes_).index(POSITIVE_CLASS)
+    return pipeline.predict_proba(model_input(df))[:, positive_index]
 
 
 def train_baseline(
@@ -105,10 +111,32 @@ def save_model(
     return metadata
 
 
+def read_model_metadata(model_dir: Path) -> dict[str, Any]:
+    path = model_dir / METADATA_FILE
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ModelLoadError(f"Metadados do modelo não encontrados: {path}") from exc
+    except json.JSONDecodeError as exc:
+        raise ModelLoadError(f"Metadados do modelo ilegíveis: {path}") from exc
+    missing = [key for key in ("model_file", "model_sha256", "threshold") if key not in metadata]
+    if missing:
+        raise ModelLoadError(f"Metadados do modelo incompletos: faltam {missing}")
+    return metadata
+
+
 def load_model(model_dir: Path) -> Pipeline:
-    """Carrega o pipeline apenas se o SHA-256 confere com metadata.json (artefato local)."""
-    metadata = json.loads((model_dir / METADATA_FILE).read_text(encoding="utf-8"))
+    """Carrega o pipeline apenas se o SHA-256 confere com metadata.json; o hash é
+    verificado antes da desserialização. Usar somente artefatos gerados localmente."""
+    metadata = read_model_metadata(model_dir)
     model_path = model_dir / metadata["model_file"]
+    if not model_path.is_file():
+        raise ModelLoadError(f"Arquivo do modelo não encontrado: {model_path}")
     if file_sha256(model_path) != metadata["model_sha256"]:
         raise ModelIntegrityError(f"SHA-256 do modelo não confere: {model_path}")
-    return joblib.load(model_path)
+    try:
+        return joblib.load(model_path)
+    except Exception as exc:  # falha de desserialização vira erro de carga (exit 4)
+        raise ModelLoadError(
+            f"Falha ao desserializar o modelo ({type(exc).__name__}): {model_path}"
+        ) from exc

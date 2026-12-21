@@ -12,6 +12,7 @@ from credit_risk.modeling.train import (
     METADATA_FILE,
     MODEL_FILE,
     ModelIntegrityError,
+    ModelLoadError,
     load_model,
     predict_scores,
     save_model,
@@ -115,5 +116,39 @@ def test_load_rejects_tampered_model(
 
 
 def test_load_requires_metadata(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ModelLoadError, match="não encontrados"):
         load_model(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [("{not json", "ilegíveis"), ('{"model_file": "baseline.joblib"}', "incompletos")],
+    ids=["json_invalido", "chaves_ausentes"],
+)
+def test_load_rejects_bad_metadata(tmp_path: Path, content: str, message: str) -> None:
+    (tmp_path / METADATA_FILE).write_text(content, encoding="utf-8")
+    with pytest.raises(ModelLoadError, match=message):
+        load_model(tmp_path)
+
+
+def test_hash_is_checked_before_deserialization(
+    frames: tuple[pd.DataFrame, pd.DataFrame], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = train_baseline(*frames, seed=42)
+    save_model(result, tmp_path / "model", _data_files(tmp_path), seed=42)
+    with (tmp_path / "model" / MODEL_FILE).open("ab") as fh:
+        fh.write(b"tampered")
+    joblib_load = MagicMock()
+    monkeypatch.setattr(train_module.joblib, "load", joblib_load)
+    with pytest.raises(ModelIntegrityError):
+        load_model(tmp_path / "model")
+    joblib_load.assert_not_called()
+
+
+def test_scores_are_positive_class_probability(
+    frames: tuple[pd.DataFrame, pd.DataFrame],
+) -> None:
+    pipeline = train_baseline(*frames, seed=42).pipeline
+    assert list(pipeline.classes_) == [0, 1]
+    proba = pipeline.predict_proba(frames[1][pipeline.feature_names_in_])
+    np.testing.assert_array_equal(predict_scores(pipeline, frames[1]), proba[:, 1])

@@ -35,7 +35,7 @@ Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquiv
 ## Estrutura
 
 ```text
-src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; modeling/: treino e métricas; main.py: CLI)
+src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; modeling/: treino, métricas e predição; simulation/: lote inválido; main.py: CLI)
 tests/unit/            testes unitários com dados sintéticos
 tests/integration/     CLI e verificações no dataset real (pulados sem o arquivo)
 docs/                  documentação complementar (dataset.md, contracts.md, model.md)
@@ -81,6 +81,17 @@ uv run --offline python -m credit_risk.main validate --input data/reference/trai
 ```
 
 Exit code 0 = válido, 3 = violação de contrato, 2 = erro de entrada.
+
+### Bloqueio da inferência
+
+Gerar o lote inválido de demonstração (200 linhas da produção, seed 42, 5 tipos de violação; manifesto ao lado) e tentar prever com ele:
+
+```bash
+uv run --offline python -m credit_risk.main make-invalid --input data/production/production.csv --output data/production/invalid.csv --seed 42
+uv run --offline python -m credit_risk.main predict --input data/production/invalid.csv --model-dir artifacts/model
+```
+
+O `predict` valida o lote **antes** de carregar o modelo: o lote inválido termina com exit 3, relatório agregado e nenhum arquivo de predições. Com `data/production/production.csv` o resultado é exit 0 e `data/predictions/production_predictions.csv` (`ID`, `score`, `prediction`; não versionado). Exit codes: 0 sucesso, 2 entrada, 3 contrato, 4 modelo (integridade/metadados/carga). Detalhes em [docs/contracts.md](docs/contracts.md#bloqueio-da-inferência-tarefa-14).
 
 ## Baseline
 
