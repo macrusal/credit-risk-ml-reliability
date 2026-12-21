@@ -59,6 +59,12 @@ uv run --offline python -m credit_risk.main eda --input "data/raw/default of cre
 
 Saída em `reports/eda/eda_summary.json` (não versionado). Principais achados em [docs/dataset.md](docs/dataset.md#resultados-da-eda-2026-12-21).
 
+Separação treino/avaliação/produção 60/20/20, estratificada pelo alvo, `seed = 42`, sem dividir linhas com features repetidas entre partições (nenhuma linha removida). Contagens, regras contra vazamento e limites dos dados em [docs/dataset.md](docs/dataset.md#estratégia-de-separação-tarefa-06). Verificar:
+
+```bash
+uv run --offline pytest tests/integration/test_split_real.py
+```
+
 ## Execução, monitoramento e drift
 
 PENDENTE (etapas 1–3).

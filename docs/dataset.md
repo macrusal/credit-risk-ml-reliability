@@ -116,6 +116,48 @@ Diferenças de taxa por `SEX`, `EDUCATION` e `MARRIAGE` são descritivas, não c
 - `PAY_AMT*` e `LIMIT_BAL` não têm negativos; `LIMIT_BAL` mínimo 10.000; `AGE` entre 21 e 79. Esses valores observados orientam, mas não definem sozinhos, os limites do contrato (tarefa 1.2).
 - Distribuições monetárias com cauda longa (P99 muito abaixo do máximo). Estatísticas de todas as colunas `BILL_AMT*`/`PAY_AMT*` no JSON.
 
+## Estratégia de separação (tarefa 0.6)
+
+Implementação: `credit_risk.data.split.split_dataset(df, seed=42)`.
+
+- **Proporções:** treino/referência 60%, avaliação 20%, produção (holdout) 20%; estratificado pelo alvo; `seed = 42`.
+- **Linhas repetidas agrupadas, nenhuma removida:** linhas com features idênticas (ignorando `ID` e alvo) formam um grupo, sorteado inteiro para uma única partição. A estratificação usa o alvo da 1ª linha de cada grupo. Implementado com dois `train_test_split` do scikit-learn sobre os grupos (60/40 e depois 50/50 do restante).
+
+### Medições (seed 42, 2026-12-21)
+
+| Medida | Valor |
+|---|---:|
+| Grupos de features | 29.944 |
+| Grupos com mais de uma linha | 52 (108 linhas; máximo 3 linhas por grupo) |
+| Grupos com alvo divergente entre as cópias | 21 |
+| Grupos divididos entre partições | 0 |
+
+| Partição | Linhas | Proporção | Inadimplentes | Taxa |
+|---|---:|---:|---:|---:|
+| Treino/referência | 17.996 | 59,99% | 3.984 | 22,14% |
+| Avaliação | 6.003 | 20,01% | 1.327 | 22,11% |
+| Produção (holdout) | 6.001 | 20,00% | 1.325 | 22,08% |
+
+Os 52 grupos repetidos ficaram em: treino 27, avaliação 13, produção 12. Nos 21 grupos com alvo divergente, as mesmas features têm desfechos diferentes; isso é ruído irredutível do dataset, não erro de carga.
+
+Reproduzir: `uv run --offline pytest tests/integration/test_split_real.py`.
+
+### Regras contra vazamento
+
+- Ajuste de imputação, encoding, scaler e modelo: **somente no treino**.
+- Escolha de threshold (se houver): **somente na avaliação**.
+- Produção nunca participa de ajuste; é a base dos lotes simulados de drift (etapa 2).
+- `ID` não entra como feature; serve apenas para rastrear linhas e controlar duplicidade.
+- Treino e referência de drift compartilham o mesmo conjunto histórico, conforme o enunciado.
+
+### Limites dos dados
+
+- **Corte transversal único** (abr–set/2005): não há coortes futuras reais. A partição "produção" e todos os períodos de drift são **simulações** sobre o holdout e devem ser rotulados como tal.
+- **Contexto específico:** Taiwan, 2005, NT$; não generalizar para outros mercados ou períodos.
+- **Variáveis omitidas:** sem renda, emprego, patrimônio ou histórico externo; relevante para a análise causal (etapa 4).
+- **Códigos não documentados** em `EDUCATION`, `MARRIAGE` e `PAY_*` (seção EDA) exigem decisão explícita no contrato/pré-processamento.
+- **Rótulos** refletem o mês seguinte ao período observado; não há informação sobre a política de concessão que gerou a amostra (possível viés de seleção).
+
 ## Dados pessoais e governança (resumo)
 
 O dataset é público e não contém nomes ou documentos, mas inclui atributos sensíveis para discriminação (`SEX`, `AGE`, `MARRIAGE`, `EDUCATION`). Relatórios e logs do projeto usam apenas agregados. Detalhamento na etapa 4.
