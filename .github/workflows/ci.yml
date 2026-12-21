@@ -1,0 +1,49 @@
+# Quality Gate: lockfile, lint, formatação e testes em PRs e pushes para dev/main.
+# Sem dataset real, sem segredos, sem upload de artefatos e sem deploy.
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-gate:
+    name: Quality Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar uv e Python 3.12
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          version: "0.12.13"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Verificar uv.lock (sem modificar)
+        run: uv lock --check
+
+      - name: Instalar dependências do lockfile
+        run: uv sync --locked
+
+      - name: Ruff (lint e formatação)
+        run: |
+          uv run --frozen ruff check .
+          uv run --frozen ruff format --check src tests
+
+      - name: Pytest (testes do dataset real são pulados, com motivo exibido)
+        run: uv run --frozen pytest -rs
