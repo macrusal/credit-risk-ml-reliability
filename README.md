@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapas 0 (fundação) e 1 (baseline e contratos) implementadas; CI Quality Gate ativo. Etapa 2 (drift) em andamento: tarefas 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) e 2.3 (concept drift com rótulos sintéticos) implementadas. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Evidências consolidadas neste README e em `docs/`.
+> **Estado:** Etapas 0 (fundação) e 1 (baseline e contratos) implementadas; CI Quality Gate ativo. Etapa 2 (drift) em andamento: tarefas 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) e 2.4 (PSI/KS e métricas do modelo congelado) implementadas. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Evidências consolidadas neste README e em `docs/`.
 
 ## Pré-requisitos
 
@@ -30,7 +30,7 @@ Versões principais fixadas em `uv.lock` (143 pacotes): Python 3.12.2, pandas 2.
 
 > pandas está restrito a `<3`: evidently 0.7.23 importa uma API interna removida no pandas 3 (`ImportError: infer_dtype_from_object`).
 
-Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado na tarefa 2.3 em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 211 passed, 15 skipped. Com o dataset local: 226 passed.
+Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado na tarefa 2.4 em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 248 passed, 16 skipped. Com o dataset local: 264 passed.
 
 ## Fluxo completo (Etapa 1)
 
@@ -65,7 +65,7 @@ Permissões somente leitura (`contents: read`); actions fixadas por SHA de commi
 ## Estrutura
 
 ```text
-src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; modeling/: treino, métricas e predição; simulation/: lote inválido e cenários simulados; main.py: CLI)
+src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; modeling/: treino, métricas e predição; simulation/: lote inválido e cenários simulados; monitoring/: testes de drift e métricas por cenário; main.py: CLI)
 tests/unit/            testes unitários com dados sintéticos
 tests/integration/     CLI e verificações no dataset real (pulados sem o arquivo)
 .github/workflows/     CI (Quality Gate)
@@ -163,7 +163,24 @@ A entrada precisa ter o mesmo SHA-256 da produção registrada em `data/split_ma
 
 ## Drift e monitoramento
 
-PENDENTE (tarefas 2.2–2.6 e etapa 3).
+Testes de drift de cada cenário contra a referência de treino e métricas do modelo congelado (requer `train` e os quatro `simulate`):
+
+```bash
+uv run --offline python -m credit_risk.main monitor --output-dir reports/drift
+```
+
+Parâmetros fixados antes da execução: PSI com 10 faixas pelos decis da referência (categóricas: domínio do contrato) e ε = 1e-4; KS bilateral nas 13 numéricas com correção de Holm (α = 0,05). Uma feature numérica só conta como drift com KS significativo **e** PSI ≥ 0,10; categórica, com PSI ≥ 0,10.
+
+| Cenário | Features com drift | ROC-AUC (Δ vs avaliação 0,7587) | Recall | Inadimplência no segmento do choque |
+|---|---|---:|---:|---:|
+| M1 controle | nenhuma | 0,7610 (+0,0023) | 0,3519 | 16,32% |
+| M2 leve | nenhuma (KS rejeita nas 13, PSI < 0,03) | 0,7714 (+0,0127) | 0,3524 | 18,36% |
+| M3 forte | `LIMIT_BAL` (PSI 0,117), `PAY_AMT1` (0,142) | 0,7694 (+0,0107) | 0,3724 | 17,35% |
+| M4 concept drift (rótulos sintéticos) | nenhuma | **0,7027 (−0,0560)** | 0,2799 | 45,70% |
+
+O M3 tem data drift nas duas features alteradas sem queda de desempenho; o M4 não tem drift em X, mas aciona o indicador de queda de ROC-AUC (≥ 0,05), com o mesmo score médio do controle no segmento (0,14). Saídas em `reports/drift/` (não versionado): estatísticas por feature, métricas por cenário, resumo e configuração; reproduzidas do zero byte a byte. Exit 2 para lote divergente do manifesto ou referência ausente, 3 para lote fora do contrato, 4 para problema no modelo. Detalhes e limitações em [docs/drift.md](docs/drift.md#monitoramento-testes-de-drift-e-modelo-congelado-tarefa-24).
+
+Evidently/HTML (tarefa 2.5) e observabilidade com MLflow (etapa 3): PENDENTE.
 
 ## Governança (LGPD) e causalidade
 

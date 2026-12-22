@@ -19,6 +19,7 @@ from credit_risk.modeling.train import (
     save_model,
     train_baseline,
 )
+from credit_risk.monitoring.scenario_report import MonitoringInputError, monitor_scenarios
 from credit_risk.simulation.invalid_batch import manifest_path, write_invalid_batch
 from credit_risk.simulation.scenarios import (
     DEFAULT_ROWS,
@@ -177,6 +178,31 @@ def _cmd_simulate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_monitor(args: argparse.Namespace) -> int:
+    try:
+        summary = monitor_scenarios(
+            args.scenarios, args.reference, args.simulation_dir, args.model_dir, args.output_dir
+        )
+    except (MonitoringInputError, *CSV_READ_ERRORS) as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    except ContractViolationError as exc:
+        print(f"Monitoramento bloqueado pelo contrato:\n{exc.report.summary()}", file=sys.stderr)
+        return EXIT_CONTRACT_VIOLATION
+    except ModelLoadError as exc:
+        print(f"Erro no modelo: {exc}", file=sys.stderr)
+        return EXIT_MODEL_ERROR
+    for row in summary:
+        drift = row["drift_features"] or "nenhuma"
+        print(
+            f"{row['scenario']} ({row['period']}, rótulos {row['label_source']}): "
+            f"features com drift={row['features_with_drift']} [{drift}]; "
+            f"roc_auc={row['roc_auc']} (delta {row['delta_roc_auc']}), recall={row['recall']}"
+        )
+    print(f"Estatísticas, métricas e resumo salvos em {args.output_dir}")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -267,6 +293,33 @@ def build_parser() -> argparse.ArgumentParser:
     simulate.add_argument("--rows", type=int, default=DEFAULT_ROWS, help="linhas por lote")
     simulate.add_argument("--seed", type=int, default=DEFAULT_SEED, help="semente")
     simulate.set_defaults(func=_cmd_simulate)
+
+    monitor = commands.add_parser(
+        "monitor", help="PSI/KS e métricas do modelo congelado por cenário simulado"
+    )
+    monitor.add_argument(
+        "--scenarios",
+        nargs="+",
+        choices=list(SCENARIOS),
+        default=list(SCENARIOS),
+        help="cenários a monitorar (padrão: todos)",
+    )
+    monitor.add_argument(
+        "--reference",
+        type=Path,
+        default=Path("data") / PARTITION_PATHS["train"],
+        help="referência de drift (treino)",
+    )
+    monitor.add_argument(
+        "--simulation-dir", type=Path, default=Path("data/simulation"), help="lotes simulados"
+    )
+    monitor.add_argument(
+        "--model-dir", type=Path, default=Path("artifacts/model"), help="modelo e metadados"
+    )
+    monitor.add_argument(
+        "--output-dir", type=Path, default=Path("reports/drift"), help="destino dos resultados"
+    )
+    monitor.set_defaults(func=_cmd_monitor)
     return parser
 
 

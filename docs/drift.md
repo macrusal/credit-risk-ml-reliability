@@ -142,12 +142,93 @@ Nos lotes M1–M3, com rótulos observados, o segmento tem tamanho e taxa pareci
 
 O manifesto registra `label_source: "sintético"`, a regra do segmento, `shock_probability`, as contagens em `label_changes` e a nota "Rótulos sintéticos gerados por regra documentada; não são observações reais de inadimplência". Os quatro cenários foram reproduzidos do zero num diretório isolado, com CSVs e manifestos idênticos byte a byte.
 
+## Monitoramento: testes de drift e modelo congelado (tarefa 2.4)
+
+Cada cenário (M1–M4) é comparado com a **referência** de treino (`data/reference/train.csv`, 17.996 linhas). O baseline congelado (SHA-256 verificado antes da carga, threshold 0,5 dos metadados) prevê cada lote depois da validação do contrato, e as métricas usam os rótulos do lote. Os parâmetros abaixo foram **fixados antes da primeira execução** e não foram ajustados depois de ver os resultados.
+
+| Parâmetro | Valor |
+|---|---|
+| Features monitoradas | as 20 do modelo: 13 numéricas (`LIMIT_BAL`, `BILL_AMT1-6`, `PAY_AMT1-6`) e 7 categóricas (`EDUCATION`, `PAY_*`) |
+| PSI numérico | 10 faixas pelos decis da referência, extremos abertos, limites repetidos unidos (as `PAY_AMT` ficam com 9 ou 10 faixas) |
+| PSI categórico | uma faixa por categoria do domínio do contrato |
+| Suavização | proporção zero → ε = 1e-4, nos dois lados; PSI = Σ (a − e)·ln(a/e) |
+| Níveis de PSI | < 0,10 estável; 0,10 a 0,25 moderado; ≥ 0,25 significativo (heurísticas de mercado, não regra universal) |
+| KS | `scipy.stats.ks_2samp` bilateral, só nas numéricas |
+| Testes múltiplos | Holm-Bonferroni sobre as 13 numéricas de cada cenário, α = 0,05 |
+| **Regra de drift** | numérica: KS rejeita após Holm **e** PSI ≥ 0,10; categórica: PSI ≥ 0,10 |
+| Indicador de desempenho | queda de ROC-AUC ≥ 0,05 contra a avaliação do baseline (0,7587); alertas com níveis ficam para a etapa 3 |
+
+```bash
+uv run --offline python -m credit_risk.main monitor --output-dir reports/drift
+```
+
+Saídas em `reports/drift/` (não versionado): `<cenário>/drift_stats.csv` (uma linha por feature), `<cenário>/metrics.json`, `summary.json`, `summary.csv` e `config.json` (parâmetros, hashes da referência, do modelo e dos lotes, versões das bibliotecas). Lote com hash diferente do manifesto ou referência ausente: exit 2; lote fora do contrato: exit 3; modelo adulterado ou ausente: exit 4. Em qualquer falha nada é gravado.
+
+### Resultados de drift (2026-12-22)
+
+| Cenário | Features com drift | KS rejeita (de 13) | PSI ≥ 0,10 | Maior PSI |
+|---|---|---:|---:|---:|
+| M1 controle | nenhuma | 0 | 0 | 0,010 (`PAY_AMT2`) |
+| M2 leve | nenhuma | 13 | 0 | 0,025 (`PAY_AMT1`) |
+| M3 forte | **`LIMIT_BAL`, `PAY_AMT1`** | 13 | 2 | 0,142 (`PAY_AMT1`) |
+| M4 concept drift | nenhuma | 0 | 0 | 0,010 (`PAY_AMT2`) |
+
+| Feature-alvo | M1 PSI / D | M2 PSI / D | M3 PSI / D |
+|---|---|---|---|
+| `LIMIT_BAL` | 0,004 / 0,016 | 0,022 / 0,069 | **0,117 / 0,153** |
+| `PAY_AMT1` | 0,007 / 0,023 | 0,025 / 0,075 | **0,142 / 0,174** |
+
+- **Controle (calibração de falso alarme):** nenhuma rejeição do KS após Holm e nenhum PSI ≥ 0,10. Com estes parâmetros, o M1 não produziu falso alarme.
+- **M2:** o KS rejeita em todas as 13 numéricas, mas nenhum PSI chega a 0,10. Pela regra combinada, não há drift detectado. Com 3.000 contra 17.996 linhas, o KS acusa diferenças pequenas; o PSI mostra que a magnitude é baixa. O resultado fica registrado como não detecção, e k = 1 não foi alterado.
+- **M3:** as duas features alteradas são as únicas detectadas, com PSI no nível moderado. Features correlacionadas (`PAY_AMT2`, `BILL_AMT*`) têm KS significativo, mas PSI < 0,07.
+- **M4:** a tabela de drift é **idêntica** à do M1, porque a X é a mesma.
+
+### Desempenho do modelo congelado
+
+| Cenário | Rótulos | ROC-AUC (Δ) | AP (Δ) | Precision | Recall (Δ) | F1 (Δ) | Inadimplência observada | Prevista |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Avaliação (baseline) | observados | 0,7587 | 0,5219 | 0,6714 | 0,3572 | 0,4663 | 22,11% | 11,76% |
+| M1 controle | observados | 0,7610 (+0,0023) | 0,5488 (+0,0269) | 0,7048 | 0,3519 (−0,0053) | 0,4694 (+0,0031) | 22,17% | 11,07% |
+| M2 leve | observados | 0,7714 (+0,0127) | 0,5667 (+0,0448) | 0,7118 | 0,3524 (−0,0048) | 0,4714 (+0,0051) | 23,37% | 11,57% |
+| M3 forte | observados | 0,7694 (+0,0107) | 0,5841 (+0,0622) | 0,6993 | 0,3724 (+0,0152) | 0,4860 (+0,0197) | 25,60% | 13,63% |
+| M4 concept drift | **sintéticos** | **0,7027 (−0,0560)** | 0,5259 (+0,0040) | 0,7048 | **0,2799 (−0,0773)** | 0,4007 (−0,0656) | 27,87% | 11,07% |
+
+- **Data drift não implicou queda de desempenho:** no M3 o ROC-AUC não caiu (+0,0107). Mudar P(X) mantendo P(Y|X) observada não degradou o modelo nestes dados.
+- **No M4 o indicador de queda de ROC-AUC (≥ 0,05) é acionado**, sem nenhuma feature com drift. As previsões são idênticas às do M1 (mesma X, taxa prevista 11,07%); só os rótulos mudaram. As métricas do M4 usam rótulos sintéticos e não são desempenho real.
+- O AP do M4 sobe levemente (+0,0040) porque o AP depende da prevalência, que aumentou; por isso o ROC-AUC e o recall são os indicadores mais informativos aqui.
+
+### Segmento do choque (`BILL_AMT1 / LIMIT_BAL ≥ 0,8` e `PAY_0 ≤ 0`)
+
+| Cenário | Linhas | Score médio previsto | Inadimplência no segmento | Recall no segmento |
+|---|---:|---:|---:|---:|
+| M1 controle | 582 | 0,1406 | 16,32% | 0,0 |
+| M2 leve | 572 | 0,1427 | 18,36% | 0,0 |
+| M3 forte | 559 | 0,1455 | 17,35% | 0,0 |
+| M4 concept drift | 582 | 0,1406 | 45,70% | 0,0 |
+
+O modelo dá a mesma probabilidade média (0,14) ao segmento no M1 e no M4, mas a inadimplência do segmento no M4 é quase três vezes maior: a relação entre X e Y que o modelo aprendeu deixou de valer ali. Nenhuma linha do segmento passa do threshold 0,5 em nenhum cenário.
+
+### Como os cenários se distinguem
+
+| Cenário | Drift em X | Queda de desempenho | Leitura |
+|---|---|---|---|
+| M1 | não | não | linha de base |
+| M2 | não detectado pela regra (só KS) | não | deslocamento pequeno demais para o critério |
+| M3 | sim, nas 2 features-alvo | não | data drift sem degradação |
+| M4 | não | sim, concentrada no segmento | concept drift simulado |
+
+A taxa de inadimplência sozinha não separa M3 (25,60%) de M4 (27,87%); quem separa é a combinação de testes em X com o desempenho medido com rótulos. Os rótulos do M4 são sintéticos, e esta comparação não demonstra causalidade.
+
+O monitoramento completo foi reproduzido do zero num diretório isolado (`prepare`, `train`, 4× `simulate` e `monitor`), com o modelo e os 11 arquivos de `reports/drift/` idênticos byte a byte.
+
 ## Limitações
 
 - **Os rótulos do M4 são sintéticos.** Métricas calculadas com eles medem a reação do modelo congelado ao choque simulado, não o desempenho em inadimplência real.
 - O choque é uma hipótese de cenário; o projeto não afirma que ele ocorra, nem que exista relação causal entre utilização e inadimplência.
 
 - O deslocamento descritivo foi verificado para a seed 42 nestes dados e para as fixtures sintéticas dos testes; não se assume monotonicidade para qualquer seed ou amostra.
-- O controle **não é declarado livre de drift**: ele não sofre manipulação artificial, mas a ausência de drift estatístico só será afirmada (ou não) após os testes PSI/KS da tarefa 2.4.
+- Os limiares de PSI e a regra combinada são escolhas documentadas, não calibradas em vários controles; com uma única seed, o resultado de falso alarme do M1 é uma observação, não uma taxa estimada.
+- O KS assume variáveis contínuas; nas numéricas com muitos empates (como as `PAY_AMT` com massa em zero) o p-valor é aproximado.
+- O controle **não tem drift detectado** pela regra da tarefa 2.4 (seed 42), o que não prova ausência de qualquer diferença distribucional. O campo `drift_assessment: "não avaliado"` dos manifestos de simulação descreve o momento da geração; os resultados dos testes estão em `reports/drift/`.
 - A amostragem introduz variação amostral em relação à produção completa (taxa de 22,17% contra 22,08%); essa variação faz parte do que o controle deve calibrar.
 - Os cenários são definidos como constantes em Python (`src/credit_risk/simulation/scenarios.py`), não em `configs/drift_scenarios.yaml`, para não adicionar dependência direta.
