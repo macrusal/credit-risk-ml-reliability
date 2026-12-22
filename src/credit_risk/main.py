@@ -19,6 +19,7 @@ from credit_risk.modeling.train import (
     save_model,
     train_baseline,
 )
+from credit_risk.monitoring.evidently_report import report_scenarios
 from credit_risk.monitoring.scenario_report import MonitoringInputError, monitor_scenarios
 from credit_risk.simulation.invalid_batch import manifest_path, write_invalid_batch
 from credit_risk.simulation.scenarios import (
@@ -203,6 +204,27 @@ def _cmd_monitor(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_report(args: argparse.Namespace) -> int:
+    try:
+        summary = report_scenarios(
+            args.scenarios, args.reference, args.simulation_dir, args.output_dir
+        )
+    except (MonitoringInputError, *CSV_READ_ERRORS) as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    except ContractViolationError as exc:
+        print(f"Relatório bloqueado pelo contrato:\n{exc.report.summary()}", file=sys.stderr)
+        return EXIT_CONTRACT_VIOLATION
+    for row in summary:
+        drift = row["drift_features"] or "nenhuma"
+        print(
+            f"{row['scenario']} ({row['period']}): Evidently PSI >= {row['threshold']} em "
+            f"{row['features_with_drift']} features [{drift}]"
+        )
+    print(f"Relatórios HTML/JSON Evidently salvos em {args.output_dir}/<cenário>/")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -320,6 +342,30 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-dir", type=Path, default=Path("reports/drift"), help="destino dos resultados"
     )
     monitor.set_defaults(func=_cmd_monitor)
+
+    report = commands.add_parser(
+        "report", help="relatórios Evidently (HTML e JSON) de data drift por cenário"
+    )
+    report.add_argument(
+        "--scenarios",
+        nargs="+",
+        choices=list(SCENARIOS),
+        default=list(SCENARIOS),
+        help="cenários (padrão: todos)",
+    )
+    report.add_argument(
+        "--reference",
+        type=Path,
+        default=Path("data") / PARTITION_PATHS["train"],
+        help="referência de drift (treino)",
+    )
+    report.add_argument(
+        "--simulation-dir", type=Path, default=Path("data/simulation"), help="lotes simulados"
+    )
+    report.add_argument(
+        "--output-dir", type=Path, default=Path("reports/drift"), help="destino dos relatórios"
+    )
+    report.set_defaults(func=_cmd_report)
     return parser
 
 

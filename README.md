@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapas 0 (fundação) e 1 (baseline e contratos) implementadas; CI Quality Gate ativo. Etapa 2 (drift) em andamento: tarefas 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) e 2.4 (PSI/KS e métricas do modelo congelado) implementadas. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Evidências consolidadas neste README e em `docs/`.
+> **Estado:** Etapas 0 (fundação) e 1 (baseline e contratos) implementadas; CI Quality Gate ativo. Etapa 2 (drift) em andamento: tarefas 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado) e 2.5 (relatórios Evidently) implementadas. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Evidências consolidadas neste README e em `docs/`.
 
 ## Pré-requisitos
 
@@ -30,7 +30,7 @@ Versões principais fixadas em `uv.lock` (143 pacotes): Python 3.12.2, pandas 2.
 
 > pandas está restrito a `<3`: evidently 0.7.23 importa uma API interna removida no pandas 3 (`ImportError: infer_dtype_from_object`).
 
-Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado na tarefa 2.4 em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 248 passed, 16 skipped. Com o dataset local: 264 passed.
+Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado na tarefa 2.5 em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 261 passed, 17 skipped. Com o dataset local: 278 passed.
 
 ## Fluxo completo (Etapa 1)
 
@@ -180,7 +180,15 @@ Parâmetros fixados antes da execução: PSI com 10 faixas pelos decis da refer�
 
 O M3 tem data drift nas duas features alteradas sem queda de desempenho; o M4 não tem drift em X, mas aciona o indicador de queda de ROC-AUC (≥ 0,05), com o mesmo score médio do controle no segmento (0,14). Saídas em `reports/drift/` (não versionado): estatísticas por feature, métricas por cenário, resumo e configuração; reproduzidas do zero byte a byte. Exit 2 para lote divergente do manifesto ou referência ausente, 3 para lote fora do contrato, 4 para problema no modelo. Detalhes e limitações em [docs/drift.md](docs/drift.md#monitoramento-testes-de-drift-e-modelo-congelado-tarefa-24).
 
-Evidently/HTML (tarefa 2.5) e observabilidade com MLflow (etapa 3): PENDENTE.
+### Relatórios Evidently (HTML)
+
+```bash
+uv run --offline python -m credit_risk.main report --output-dir reports/drift
+```
+
+Um HTML autocontido por cenário (`reports/drift/<cenário>/evidently.html`), mais o snapshot JSON e a tabela por feature, comparando o lote com a referência de treino nas 20 features do modelo, com PSI e limite 0,10. O Evidently aponta `LIMIT_BAL` (PSI 0,111) no M3 e nada nos demais cenários. Ele **não** aponta `PAY_AMT1` (PSI 0,016 contra 0,142 na tarefa 2.4) porque, nas numéricas, usa faixas de largura igual, pouco sensíveis a distribuições muito assimétricas; a decisão de drift continua sendo a regra da tarefa 2.4. JSON e CSV são reproduzíveis byte a byte; o HTML varia só nos identificadores internos gerados pelo Evidently. Telemetria desligada (`DO_NOT_TRACK=1`) e verificada por teste. Detalhes em [docs/drift.md](docs/drift.md#relatórios-evidently-tarefa-25).
+
+Observabilidade com MLflow (etapa 3): PENDENTE.
 
 ## Governança (LGPD) e causalidade
 

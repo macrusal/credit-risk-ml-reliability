@@ -221,6 +221,38 @@ A taxa de inadimplência sozinha não separa M3 (25,60%) de M4 (27,87%); quem se
 
 O monitoramento completo foi reproduzido do zero num diretório isolado (`prepare`, `train`, 4× `simulate` e `monitor`), com o modelo e os 11 arquivos de `reports/drift/` idênticos byte a byte.
 
+## Relatórios Evidently (tarefa 2.5)
+
+Um relatório Evidently 0.7.23 (`DataDriftPreset`) por cenário, comparando o lote com a referência de treino nas 20 features do modelo, com **PSI e limite 0,10** em todas (`num_method` e `cat_method` = `psi`). O HTML mostra, para cada feature, o valor do PSI, o limite e se houve drift, além das distribuições da referência e do lote. A decisão de drift do projeto continua sendo a regra combinada da tarefa 2.4; o Evidently é a visualização e uma segunda medida.
+
+```bash
+uv run --offline python -m credit_risk.main report --output-dir reports/drift
+```
+
+Saídas em `reports/drift/` (não versionado): `<cenário>/evidently.html` (cerca de 4,7 MB, autocontido), `<cenário>/evidently.json` (snapshot), `<cenário>/evidently_drift.csv` (feature, método, valor, limite, drift) e `evidently_summary.csv`. Lote divergente do manifesto ou referência ausente: exit 2; lote fora do contrato: exit 3; em qualquer falha nada é gravado. O subcomando `monitor` não foi alterado, e as saídas da tarefa 2.4 mantiveram os mesmos bytes.
+
+### Resultados (2026-12-22)
+
+| Cenário | Evidently: PSI ≥ 0,10 | Regra da tarefa 2.4 | PSI `LIMIT_BAL` (Evidently / 2.4) | PSI `PAY_AMT1` (Evidently / 2.4) |
+|---|---|---|---|---|
+| M1 controle | nenhuma | nenhuma | 0,007 / 0,004 | 0,011 / 0,007 |
+| M2 leve | nenhuma | nenhuma | 0,023 / 0,022 | 0,011 / 0,025 |
+| M3 forte | **`LIMIT_BAL`** (0,111) | **`LIMIT_BAL`, `PAY_AMT1`** | 0,111 / 0,117 | **0,016 / 0,142** |
+| M4 concept drift | nenhuma | nenhuma | 0,007 / 0,004 | 0,011 / 0,007 |
+
+**Divergência em `PAY_AMT1` no M3.** O Evidently não aponta `PAY_AMT1`; a regra da 2.4 aponta. A causa está no agrupamento do PSI do Evidently 0.7.23: apesar da docstring de `get_binned_data` falar em quantis da referência, o código usa, nas numéricas com mais de 20 valores distintos, faixas de **largura igual** pela regra de Sturges (`np.histogram_bin_edges(..., bins="sturges")`) sobre referência e lote juntos. Em `PAY_AMT1`, muito assimétrica (muitos zeros e cauda longa), quase todos os registros caem na primeira faixa, e o PSI fica insensível ao deslocamento (0,016). A 2.4 usa os decis da referência, que acompanham a massa da distribuição (0,142). Em `LIMIT_BAL`, menos assimétrica, os dois valores ficam próximos (0,111 e 0,117). A configuração aprovada não foi alterada para fazer os resultados coincidirem.
+
+Nos quatro cenários, nenhuma feature tem drift pelo Evidently sem também ter pela regra da 2.4; o M4 tem o mesmo relatório do M1 (mesma X).
+
+### Reprodutibilidade, rede e privacidade
+
+- `evidently.json`, `evidently_drift.csv` e `evidently_summary.csv` são idênticos byte a byte entre execuções e na reprodução do zero.
+- O HTML **não** é idêntico byte a byte: o Evidently gera identificadores aleatórios (hexadecimais de 32 caracteres e UUIDs baseados no horário) para os componentes. Com esses identificadores substituídos, os quatro HTMLs da reprodução do zero são idênticos aos do repositório.
+- O HTML não carrega scripts externos (nenhum `<script src>`). O único endereço externo no arquivo é o `topojsonURL` padrão do plotly (`https://cdn.plot.ly/`), usado apenas em mapas, que este relatório não tem.
+- **Telemetria:** o módulo `evidently.telemetry` envia eventos a um servidor externo, mas só é importado pela interface web e pelo coletor do Evidently, não pela geração de relatórios. Por precaução, o pacote `credit_risk.monitoring` define `DO_NOT_TRACK=1` antes de qualquer import do Evidently, e um teste confirma que `evidently.telemetry` não é carregado.
+- **Conteúdo do HTML:** são passadas ao Evidently só as 20 features do modelo, sem `ID` e sem rótulo. Os gráficos inspecionados contêm agregados (médias por blocos de cerca de 20 linhas na ordem do lote, faixas de ±1 desvio-padrão e distribuições). Não foram encontrados registros individuais nos componentes inspecionados, mas nem todos os gráficos foram verificados um a um; antes de publicar qualquer HTML, revise o conteúdo.
+- A legibilidade do HTML no navegador precisa ser confirmada por Marcelo (abrir `reports/drift/data_drift_strong/evidently.html` localmente, de preferência sem internet).
+
 ## Limitações
 
 - **Os rótulos do M4 são sintéticos.** Métricas calculadas com eles medem a reação do modelo congelado ao choque simulado, não o desempenho em inadimplência real.
@@ -228,6 +260,7 @@ O monitoramento completo foi reproduzido do zero num diretório isolado (`prepar
 
 - O deslocamento descritivo foi verificado para a seed 42 nestes dados e para as fixtures sintéticas dos testes; não se assume monotonicidade para qualquer seed ou amostra.
 - Os limiares de PSI e a regra combinada são escolhas documentadas, não calibradas em vários controles; com uma única seed, o resultado de falso alarme do M1 é uma observação, não uma taxa estimada.
+- O PSI do Evidently usa faixas de largura igual nas numéricas e é pouco sensível em features muito assimétricas, como as `PAY_AMT`; por isso a decisão de drift do projeto usa a regra da tarefa 2.4.
 - O KS assume variáveis contínuas; nas numéricas com muitos empates (como as `PAY_AMT` com massa em zero) o p-valor é aproximado.
 - O controle **não tem drift detectado** pela regra da tarefa 2.4 (seed 42), o que não prova ausência de qualquer diferença distribucional. O campo `drift_assessment: "não avaliado"` dos manifestos de simulação descreve o momento da geração; os resultados dos testes estão em `reports/drift/`.
 - A amostragem introduz variação amostral em relação à produção completa (taxa de 22,17% contra 22,08%); essa variação faz parte do que o controle deve calibrar.
