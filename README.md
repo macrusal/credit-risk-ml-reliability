@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapas 0 (fundação) e 1 (baseline e contratos) implementadas. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Evidências consolidadas neste README e em `docs/`.
+> **Estado:** Etapas 0 (fundação) e 1 (baseline e contratos) implementadas; CI Quality Gate ativo. Etapa 2 (drift) em andamento: tarefas 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Evidências consolidadas neste README e em `docs/`.
 
 ## Pré-requisitos
 
@@ -30,7 +30,7 @@ Versões principais fixadas em `uv.lock` (143 pacotes): Python 3.12.2, pandas 2.
 
 > pandas está restrito a `<3`: evidently 0.7.23 importa uma API interna removida no pandas 3 (`ImportError: infer_dtype_from_object`).
 
-Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado ao fim da Etapa 1 em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 137 passed, 13 skipped. Com o dataset local: 150 passed.
+Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado ao fim da Etapa 2 em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 273 passed, 18 skipped. Com o dataset local: 291 passed.
 
 ## Fluxo completo (Etapa 1)
 
@@ -45,6 +45,19 @@ Executado do zero em diretório isolado em 2026-12-21; os arquivos gerados tiver
 | 5 | `make-invalid --input data/production/production.csv --output data/production/invalid.csv --seed 42` | 0 | 200 linhas, 5 tipos de violação |
 | 6 | `predict --input data/production/invalid.csv --model-dir artifacts/model` | **3** | inferência bloqueada, nenhuma predição gravada |
 | 7 | `predict --input data/production/production.csv --model-dir artifacts/model` | 0 | 6.001 predições em `data/predictions/` |
+
+## Fluxo completo (Etapa 2)
+
+Executado do zero em diretório isolado em 2026-12-22, a partir do dataset bruto (`eda` não é necessário): o modelo e os 31 arquivos de lotes e relatórios (exceto HTML) ficaram idênticos byte a byte aos do repositório, e os 4 HTMLs, idênticos com os identificadores gerados pelo Evidently normalizados.
+
+| # | Comando (`uv run --offline python -m credit_risk.main …`) | Exit | Resultado |
+|---|---|---:|---|
+| 1 | `prepare --input "data/raw/default of credit card clients.xls" --seed 42` | 0 | partições e manifesto |
+| 2 | `train --data-dir data --output-dir artifacts/model --seed 42` | 0 | baseline congelado |
+| 3 | `simulate --scenario all --seed 42` | 0 | lotes M1–M4 em `data/simulation/` |
+| 4 | `monitor --output-dir reports/drift` | 0 | M3: drift em `LIMIT_BAL` e `PAY_AMT1`; M4: ROC-AUC 0,7027 sem drift em X |
+| 5 | `report --output-dir reports/drift` | 0 | 4 HTMLs Evidently |
+| 6 | `sensitivity --seeds 20` | 0 | M1 0/20 falsos alarmes; M3 20/20 detecções; M4 queda pareada em 20/20 |
 
 Exit codes da CLI: 0 sucesso, 2 erro de entrada, 3 violação de contrato, 4 erro de integridade/metadados/carga do modelo.
 
@@ -63,11 +76,11 @@ Permissões somente leitura (`contents: read`); actions fixadas por SHA de commi
 ## Estrutura
 
 ```text
-src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; modeling/: treino, métricas e predição; simulation/: lote inválido; main.py: CLI)
+src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; modeling/: treino, métricas e predição; simulation/: lote inválido e cenários simulados; monitoring/: testes de drift e métricas por cenário; main.py: CLI)
 tests/unit/            testes unitários com dados sintéticos
 tests/integration/     CLI e verificações no dataset real (pulados sem o arquivo)
 .github/workflows/     CI (Quality Gate)
-docs/                  documentação complementar (dataset.md, contracts.md, model.md)
+docs/                  documentação complementar (dataset.md, contracts.md, model.md, drift.md)
 data/, artifacts/, reports/, logs/, mlruns/   saídas locais, fora do versionamento
 ```
 
@@ -132,9 +145,69 @@ uv run --offline python -m credit_risk.main predict --input data/production/inva
 
 O `predict` valida o lote **antes** de carregar o modelo: o lote inválido termina com exit 3, relatório agregado e nenhum arquivo de predições (testes com mocks comprovam que o modelo não é carregado nem chamado). Com `data/production/production.csv` o resultado é exit 0 e `data/predictions/production_predictions.csv` (`ID`, `score`, `prediction`; não versionado). Detalhes em [docs/contracts.md](docs/contracts.md#bloqueio-da-inferência-tarefa-14).
 
+## Simulação de lotes (Etapa 2)
+
+Períodos simulados a partir do holdout de produção (não são coortes temporais reais), 3.000 linhas cada, seed 42 (requer `prepare` executado antes). M1–M3 não alteram nenhum valor de feature, `ID` ou rótulo; M4 mantém a X do controle e usa rótulos **sintéticos**:
+
+| Cenário | Período | Construção | Rótulos |
+|---|---|---|---|
+| `control` | M1 | amostra aleatória simples sem reposição | observados |
+| `data_drift_light` | M2 | amostra ponderada sem reposição, `w = exp(−1 · r)` | observados |
+| `data_drift_strong` | M3 | amostra ponderada sem reposição, `w = exp(−3 · r)` | observados |
+| `concept_drift` | M4 | X do M1; no segmento `BILL_AMT1/LIMIT_BAL ≥ 0,8` e `PAY_0 ≤ 0`, rótulo 0 → 1 com p = 0,3 | sintéticos |
+
+`r` é o percentil médio de `LIMIT_BAL` e `PAY_AMT1` na produção; os pesos não usam o alvo. A simulação muda a composição da população, P(X), sem intervir diretamente em P(Y|X).
+
+```bash
+uv run --offline python -m credit_risk.main simulate --scenario control --seed 42 \
+  --input data/production/production.csv --output-dir data/simulation
+uv run --offline python -m credit_risk.main simulate --scenario data_drift_light --seed 42
+uv run --offline python -m credit_risk.main simulate --scenario data_drift_strong --seed 42
+uv run --offline python -m credit_risk.main simulate --scenario concept_drift --seed 42
+```
+
+Mediana de `LIMIT_BAL` / `PAY_AMT1` (descritivo, não é teste de drift): produção 140.000 / 2.031; M1 140.000 / 2.008; M2 120.000 / 1.989; M3 90.000 / 1.568. A taxa de inadimplência observada sobe com a mudança de composição (22,17% → 23,37% → 25,60%), o que não é, sozinho, evidência de concept drift. Features correlacionadas (`PAY_AMT2`, `BILL_AMT*`) também se deslocam, e há IDs em comum entre cenários (nenhum em treino ou avaliação).
+
+No M4, 171 dos 487 negativos do segmento (582 linhas) viraram 1, levando a inadimplência do segmento de 16,32% para 45,70% e a total para 27,87%; fora do segmento nada muda. A taxa total parecida com a do M3 mostra que ela, sozinha, não separa data drift de concept drift. Os rótulos do M4 não são observações reais.
+
+A entrada precisa ter o mesmo SHA-256 da produção registrada em `data/split_manifest.json` (senão exit 2, nada gravado); destinos dentro de `data/raw`, `reference`, `evaluation` ou `production` são recusados (exit 2); origem fora do contrato termina com exit 3. Saída em `data/simulation/<cenário>.csv` e `<cenário>_manifest.json` (não versionados), com contratos `training` e `inference` válidos; SHA-256 dos CSVs: controle `a5a84be7…62c8`, M2 `f4dcd7dd…94ba`, M3 `08e1981f…4e48`, M4 `6c645e35…24e3`. Os manifestos registram drift como "não avaliado" até os testes estatísticos (tarefa 2.4). Detalhes e limitações em [docs/drift.md](docs/drift.md).
+
 ## Drift e monitoramento
 
-PENDENTE (etapas 2–3).
+Testes de drift de cada cenário contra a referência de treino e métricas do modelo congelado (requer `train` e os quatro `simulate`):
+
+```bash
+uv run --offline python -m credit_risk.main monitor --output-dir reports/drift
+```
+
+Parâmetros fixados antes da execução: PSI com 10 faixas pelos decis da referência (categóricas: domínio do contrato) e ε = 1e-4; KS bilateral nas 13 numéricas com correção de Holm (α = 0,05). Uma feature numérica só conta como drift com KS significativo **e** PSI ≥ 0,10; categórica, com PSI ≥ 0,10.
+
+| Cenário | Features com drift | ROC-AUC (Δ vs avaliação 0,7587) | Recall | Inadimplência no segmento do choque |
+|---|---|---:|---:|---:|
+| M1 controle | nenhuma | 0,7610 (+0,0023) | 0,3519 | 16,32% |
+| M2 leve | nenhuma (KS rejeita nas 13, PSI < 0,03) | 0,7714 (+0,0127) | 0,3524 | 18,36% |
+| M3 forte | `LIMIT_BAL` (PSI 0,117), `PAY_AMT1` (0,142) | 0,7694 (+0,0107) | 0,3724 | 17,35% |
+| M4 concept drift (rótulos sintéticos) | nenhuma | **0,7027 (−0,0560)** | 0,2799 | 45,70% |
+
+O M3 tem data drift nas duas features alteradas sem queda de desempenho; o M4 não tem drift em X, mas aciona o indicador de queda de ROC-AUC (≥ 0,05) com a seed 42, com o mesmo score médio do controle no segmento (0,14). Saídas em `reports/drift/` (não versionado): estatísticas por feature, métricas por cenário, resumo e configuração; reproduzidas do zero byte a byte. Exit 2 para lote divergente do manifesto ou referência ausente, 3 para lote fora do contrato, 4 para problema no modelo. Detalhes e limitações em [docs/drift.md](docs/drift.md#monitoramento-testes-de-drift-e-modelo-congelado-tarefa-24).
+
+### Relatórios Evidently (HTML)
+
+```bash
+uv run --offline python -m credit_risk.main report --output-dir reports/drift
+```
+
+Um HTML autocontido por cenário (`reports/drift/<cenário>/evidently.html`), mais o snapshot JSON e a tabela por feature, comparando o lote com a referência de treino nas 20 features do modelo, com PSI e limite 0,10. O Evidently aponta `LIMIT_BAL` (PSI 0,111) no M3 e nada nos demais cenários. Ele **não** aponta `PAY_AMT1` (PSI 0,016 contra 0,142 na tarefa 2.4) porque, nas numéricas, usa faixas de largura igual, pouco sensíveis a distribuições muito assimétricas; a decisão de drift continua sendo a regra da tarefa 2.4. JSON e CSV são reproduzíveis byte a byte; o HTML varia só nos identificadores internos gerados pelo Evidently. Telemetria desligada (`DO_NOT_TRACK=1`) e verificada por teste. Detalhes em [docs/drift.md](docs/drift.md#relatórios-evidently-tarefa-25).
+
+### Sensibilidade à seed
+
+```bash
+uv run --offline python -m credit_risk.main sensitivity --seeds 20
+```
+
+Os quatro cenários regenerados em memória com as seeds 1 a 20, com todos os parâmetros congelados. M1: nenhuma feature com drift em 20 seeds. M2: nenhuma detecção. M3: `LIMIT_BAL` e `PAY_AMT1` detectadas em 20 de 20, sem outras features. M4: nenhum drift em X; o ROC-AUC fica abaixo do M1 da mesma seed em todas as 20 (queda mediana de 0,051), mas o indicador fixo de 0,05 contra a avaliação só dispara em 5 de 20: **o resultado da seed 42 é mais favorável do que o típico**. Saídas em `reports/drift/sensitivity/`; detalhes e limitações consolidadas em [docs/drift.md](docs/drift.md#sensibilidade-à-seed-tarefa-26).
+
+Observabilidade com MLflow (etapa 3): PENDENTE.
 
 ## Governança (LGPD) e causalidade
 
