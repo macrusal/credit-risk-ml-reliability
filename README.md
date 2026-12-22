@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapas 0 (fundação) e 1 (baseline e contratos) implementadas. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Evidências consolidadas neste README e em `docs/`.
+> **Estado:** Etapas 0 (fundação) e 1 (baseline e contratos) implementadas; CI Quality Gate ativo. Etapa 2 (drift) em andamento: tarefa 2.1 (lotes simulados e controle) implementada. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Evidências consolidadas neste README e em `docs/`.
 
 ## Pré-requisitos
 
@@ -30,7 +30,7 @@ Versões principais fixadas em `uv.lock` (143 pacotes): Python 3.12.2, pandas 2.
 
 > pandas está restrito a `<3`: evidently 0.7.23 importa uma API interna removida no pandas 3 (`ImportError: infer_dtype_from_object`).
 
-Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado ao fim da Etapa 1 em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 137 passed, 13 skipped. Com o dataset local: 150 passed.
+Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado na tarefa 2.1 em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 179 passed, 14 skipped. Com o dataset local: 193 passed.
 
 ## Fluxo completo (Etapa 1)
 
@@ -45,6 +45,8 @@ Executado do zero em diretório isolado em 2026-12-21; os arquivos gerados tiver
 | 5 | `make-invalid --input data/production/production.csv --output data/production/invalid.csv --seed 42` | 0 | 200 linhas, 5 tipos de violação |
 | 6 | `predict --input data/production/invalid.csv --model-dir artifacts/model` | **3** | inferência bloqueada, nenhuma predição gravada |
 | 7 | `predict --input data/production/production.csv --model-dir artifacts/model` | 0 | 6.001 predições em `data/predictions/` |
+
+Etapa 2: `simulate --scenario control --seed 42` (exit 0) gera o lote de controle; ver [Simulação de lotes](#simulação-de-lotes-etapa-2).
 
 Exit codes da CLI: 0 sucesso, 2 erro de entrada, 3 violação de contrato, 4 erro de integridade/metadados/carga do modelo.
 
@@ -63,11 +65,11 @@ Permissões somente leitura (`contents: read`); actions fixadas por SHA de commi
 ## Estrutura
 
 ```text
-src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; modeling/: treino, métricas e predição; simulation/: lote inválido; main.py: CLI)
+src/credit_risk/       código do pacote (data/: carga, EDA, separação, gravação; validation/: contratos; modeling/: treino, métricas e predição; simulation/: lote inválido e cenários simulados; main.py: CLI)
 tests/unit/            testes unitários com dados sintéticos
 tests/integration/     CLI e verificações no dataset real (pulados sem o arquivo)
 .github/workflows/     CI (Quality Gate)
-docs/                  documentação complementar (dataset.md, contracts.md, model.md)
+docs/                  documentação complementar (dataset.md, contracts.md, model.md, drift.md)
 data/, artifacts/, reports/, logs/, mlruns/   saídas locais, fora do versionamento
 ```
 
@@ -132,9 +134,20 @@ uv run --offline python -m credit_risk.main predict --input data/production/inva
 
 O `predict` valida o lote **antes** de carregar o modelo: o lote inválido termina com exit 3, relatório agregado e nenhum arquivo de predições (testes com mocks comprovam que o modelo não é carregado nem chamado). Com `data/production/production.csv` o resultado é exit 0 e `data/predictions/production_predictions.csv` (`ID`, `score`, `prediction`; não versionado). Detalhes em [docs/contracts.md](docs/contracts.md#bloqueio-da-inferência-tarefa-14).
 
+## Simulação de lotes (Etapa 2)
+
+Períodos simulados a partir do holdout de produção (não são coortes temporais reais). Por enquanto, apenas o cenário de controle `M1`: 3.000 linhas amostradas sem reposição, sem alterar features nem rótulos, com seed 42 (requer `prepare` executado antes):
+
+```bash
+uv run --offline python -m credit_risk.main simulate --scenario control --seed 42 \
+  --input data/production/production.csv --output-dir data/simulation
+```
+
+A entrada precisa ter o mesmo SHA-256 da produção registrada em `data/split_manifest.json` (senão exit 2, nada gravado); destinos dentro de `data/raw`, `reference`, `evaluation` ou `production` são recusados (exit 2); origem fora do contrato termina com exit 3. Saída em `data/simulation/control.csv` e `control_manifest.json` (não versionados), com 665 inadimplentes observados (22,17%), contratos `training` e `inference` válidos e CSV com SHA-256 `a5a84be7…62c8`. O manifesto registra drift como "não avaliado" até os testes estatísticos. Detalhes e limitações em [docs/drift.md](docs/drift.md).
+
 ## Drift e monitoramento
 
-PENDENTE (etapas 2–3).
+PENDENTE (tarefas 2.2–2.6 e etapa 3).
 
 ## Governança (LGPD) e causalidade
 

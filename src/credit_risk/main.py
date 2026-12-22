@@ -20,6 +20,14 @@ from credit_risk.modeling.train import (
     train_baseline,
 )
 from credit_risk.simulation.invalid_batch import manifest_path, write_invalid_batch
+from credit_risk.simulation.scenarios import (
+    DEFAULT_ROWS,
+    SCENARIOS,
+    SimulationInputError,
+    scenario_paths,
+    verify_production_source,
+    write_scenario,
+)
 from credit_risk.validation.contracts import (
     SCHEMAS,
     TRAINING,
@@ -139,6 +147,36 @@ def _cmd_predict(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_simulate(args: argparse.Namespace) -> int:
+    try:
+        verify_production_source(args.input, args.split_manifest)
+        source = read_batch_csv(args.input)
+        manifest = write_scenario(
+            args.input,
+            source,
+            args.output_dir,
+            args.split_manifest,
+            seed=args.seed,
+            n_rows=args.rows,
+            scenario=args.scenario,
+        )
+    except (SimulationInputError, *CSV_READ_ERRORS) as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    except ContractViolationError as exc:
+        print(f"Origem inválida; nada gerado:\n{exc.report.summary()}", file=sys.stderr)
+        return EXIT_CONTRACT_VIOLATION
+    csv_path, manifest_file = scenario_paths(args.output_dir, args.scenario)
+    print(
+        f"Cenário {manifest['scenario']} (período simulado {manifest['period']}): "
+        f"{manifest['rows']} linhas, seed {manifest['seed']}, "
+        f"taxa observada {manifest['default_rate']:.2%} -> {csv_path}"
+    )
+    print(f"Drift: {manifest['drift_assessment']}")
+    print(f"Manifesto salvo em {manifest_file}")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -206,6 +244,29 @@ def build_parser() -> argparse.ArgumentParser:
         "--output", type=Path, default=None, help="destino (padrão: data/predictions/)"
     )
     predict.set_defaults(func=_cmd_predict)
+
+    simulate = commands.add_parser(
+        "simulate", help="gera lote simulado a partir do holdout de produção + manifesto"
+    )
+    simulate.add_argument("--scenario", choices=sorted(SCENARIOS), required=True, help="cenário")
+    simulate.add_argument(
+        "--input",
+        type=Path,
+        default=Path("data/production/production.csv"),
+        help="holdout de produção (conferido pelo manifesto da separação)",
+    )
+    simulate.add_argument(
+        "--split-manifest",
+        type=Path,
+        default=Path("data") / MANIFEST_NAME,
+        help="manifesto da separação com o hash da produção",
+    )
+    simulate.add_argument(
+        "--output-dir", type=Path, default=Path("data/simulation"), help="destino dos lotes"
+    )
+    simulate.add_argument("--rows", type=int, default=DEFAULT_ROWS, help="linhas por lote")
+    simulate.add_argument("--seed", type=int, default=DEFAULT_SEED, help="semente")
+    simulate.set_defaults(func=_cmd_simulate)
     return parser
 
 
