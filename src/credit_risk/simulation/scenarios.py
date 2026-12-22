@@ -1,11 +1,13 @@
-"""Lotes simulados a partir do holdout de produção (Etapa 2). Tarefa 2.1: controle."""
+"""Lotes simulados a partir do holdout de produção (Etapa 2): controle (2.1) e data drift (2.2)."""
 
 import json
 import logging
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from credit_risk.data.loader import TARGET, file_sha256
@@ -15,10 +17,30 @@ from credit_risk.validation.contracts import INFERENCE, TRAINING, assert_valid
 logger = logging.getLogger(__name__)
 
 CONTROL = "control"
-# Cenário -> período simulado. Não são coortes temporais reais.
-SCENARIOS = {CONTROL: "M1"}
+DATA_DRIFT_LIGHT = "data_drift_light"
+DATA_DRIFT_STRONG = "data_drift_strong"
 DEFAULT_ROWS = 3_000
 CONTROL_METHOD = "amostra aleatória simples sem reposição; sem alteração de features ou rótulos"
+# Data drift: reponderação de linhas inteiras pelas features-alvo (nunca pelo alvo).
+DRIFT_FEATURES = ["LIMIT_BAL", "PAY_AMT1"]
+DRIFT_METHOD = (
+    "amostra ponderada sem reposição de linhas inteiras; sem alteração de features ou rótulos"
+)
+DRIFT_WEIGHTS = "w = exp(-k * r), r = média dos percentis (rank pct, empates pela média) de "
+DESCRIPTIVE_NOTE = "estatística descritiva; não é teste de drift"
+
+
+@dataclass(frozen=True)
+class ScenarioSpec:
+    period: str  # período simulado; não são coortes temporais reais
+    intensity: float | None = None  # k da reponderação; None = controle sem reponderação
+
+
+SCENARIOS = {
+    CONTROL: ScenarioSpec("M1"),
+    DATA_DRIFT_LIGHT: ScenarioSpec("M2", intensity=1.0),
+    DATA_DRIFT_STRONG: ScenarioSpec("M3", intensity=3.0),
+}
 DRIFT_ASSESSMENT = "não avaliado (testes estatísticos na tarefa 2.4)"
 SIMULATION_NOTE = (
     "Período simulado a partir do holdout de produção; não representa coorte temporal real."
@@ -62,17 +84,58 @@ def check_output_dir(output_dir: Path, split_manifest: Path) -> None:
             raise SimulationInputError(f"Destino dentro de dados originais: {output_dir}")
 
 
+def _check_source(source: pd.DataFrame, n_rows: int) -> None:
+    assert_valid(source, TRAINING)  # a origem precisa ter rótulos observados válidos
+    if len(source) < n_rows:
+        raise SimulationInputError(f"Origem com {len(source)} linhas; são necessárias {n_rows}")
+
+
+def _check_batch(batch: pd.DataFrame) -> pd.DataFrame:
+    assert_valid(batch, TRAINING)
+    assert_valid(batch.drop(columns=[TARGET]), INFERENCE)
+    return batch
+
+
 def build_control_batch(
     source: pd.DataFrame, seed: int, n_rows: int = DEFAULT_ROWS
 ) -> pd.DataFrame:
     """Amostra `n_rows` linhas inteiras da origem, sem reposição e sem alterar valores."""
-    assert_valid(source, TRAINING)  # a origem precisa ter rótulos observados válidos
-    if len(source) < n_rows:
-        raise SimulationInputError(f"Origem com {len(source)} linhas; são necessárias {n_rows}")
+    _check_source(source, n_rows)
     batch = source.sample(n=n_rows, replace=False, random_state=seed).reset_index(drop=True)
-    assert_valid(batch, TRAINING)
-    assert_valid(batch.drop(columns=[TARGET]), INFERENCE)
-    return batch
+    return _check_batch(batch)
+
+
+def drift_weights(features: pd.DataFrame, intensity: float) -> np.ndarray:
+    """Probabilidades de seleção a partir só das features recebidas: exp(-k * percentil médio)."""
+    if intensity <= 0:
+        raise SimulationInputError(f"Intensidade deve ser positiva: {intensity}")
+    score = features.rank(pct=True).mean(axis=1).to_numpy()
+    weights = np.exp(-intensity * score)
+    return weights / weights.sum()
+
+
+def build_drift_batch(
+    source: pd.DataFrame, seed: int, intensity: float, n_rows: int = DEFAULT_ROWS
+) -> pd.DataFrame:
+    """Amostra ponderada sem reposição que favorece valores baixos de DRIFT_FEATURES."""
+    _check_source(source, n_rows)
+    probabilities = drift_weights(source[DRIFT_FEATURES], intensity)
+    rng = np.random.default_rng(seed)
+    positions = rng.choice(len(source), size=n_rows, replace=False, p=probabilities)
+    return _check_batch(source.iloc[positions].reset_index(drop=True))
+
+
+def describe_shift(source: pd.DataFrame, batch: pd.DataFrame) -> dict[str, Any]:
+    """Médias e medianas das features-alvo na origem e no lote (descritivo)."""
+    stats = {
+        column: {
+            f"{name}_{stat}": round(float(getattr(frame[column], stat)()), 2)
+            for name, frame in (("source", source), ("batch", batch))
+            for stat in ("median", "mean")
+        }
+        for column in DRIFT_FEATURES
+    }
+    return {**stats, "note": DESCRIPTIVE_NOTE}
 
 
 def scenario_paths(output_dir: Path, scenario: str) -> tuple[Path, Path]:
@@ -83,6 +146,19 @@ def _atomic_write(path: Path, text: str) -> None:
     tmp = path.with_name(f"{path.name}.tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
+
+
+def _drift_fields(spec: ScenarioSpec, source: pd.DataFrame, batch: pd.DataFrame) -> dict:
+    """Campos extras dos cenários de data drift (o manifesto do controle não muda)."""
+    if spec.intensity is None:
+        return {}
+    return {
+        "method": DRIFT_METHOD,
+        "target_features": DRIFT_FEATURES,
+        "intensity_k": spec.intensity,
+        "weights": DRIFT_WEIGHTS + " e ".join(DRIFT_FEATURES) + " na origem; independe do alvo",
+        "descriptive_shift": describe_shift(source, batch),
+    }
 
 
 def write_scenario(
@@ -98,20 +174,25 @@ def write_scenario(
     if scenario not in SCENARIOS:
         raise SimulationInputError(f"Cenário desconhecido: {scenario}")
     check_output_dir(output_dir, split_manifest)
-    batch = build_control_batch(source, seed, n_rows)
+    spec = SCENARIOS[scenario]
+    if spec.intensity is None:
+        batch = build_control_batch(source, seed, n_rows)
+    else:
+        batch = build_drift_batch(source, seed, spec.intensity, n_rows)
     csv_path, manifest_file = scenario_paths(output_dir, scenario)
     output_dir.mkdir(parents=True, exist_ok=True)
     _atomic_write(csv_path, batch.to_csv(index=False, lineterminator="\n"))
     defaults = int(batch[TARGET].sum())
     manifest = {
         "scenario": scenario,
-        "period": SCENARIOS[scenario],
+        "period": spec.period,
         "simulated": True,
         "seed": seed,
         "rows": len(batch),
         "defaults": defaults,
         "default_rate": round(defaults / len(batch), 4),
         "method": CONTROL_METHOD,
+        **_drift_fields(spec, source, batch),
         "source": {
             "path": str(source_path),
             "rows": len(source),

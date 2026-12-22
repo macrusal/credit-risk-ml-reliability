@@ -7,7 +7,14 @@ import pytest
 from credit_risk import main as cli
 from credit_risk.data.loader import ID_COLUMN, file_sha256
 from credit_risk.data.prepare import PARTITION_PATHS, prepare_datasets
-from credit_risk.simulation.scenarios import CONTROL, DEFAULT_ROWS, scenario_paths
+from credit_risk.simulation.scenarios import (
+    CONTROL,
+    DATA_DRIFT_LIGHT,
+    DATA_DRIFT_STRONG,
+    DEFAULT_ROWS,
+    DRIFT_FEATURES,
+    scenario_paths,
+)
 from tests.synthetic import synthetic_valid_frame
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -18,14 +25,18 @@ requires_raw = pytest.mark.skipif(
 
 
 def _simulate(
-    data_root: Path, output_dir: Path, source: Path | None = None, rows: int = 300
+    data_root: Path,
+    output_dir: Path,
+    source: Path | None = None,
+    rows: int = 300,
+    scenario: str = CONTROL,
 ) -> int:
     source = source or data_root / PARTITION_PATHS["production"]
     return cli.main(
         [
             "simulate",
             "--scenario",
-            CONTROL,
+            scenario,
             "--input",
             str(source),
             "--split-manifest",
@@ -60,6 +71,20 @@ def test_simulate_control_exit_0(synthetic_root: Path, tmp_path: Path, capsys) -
     csv_path, manifest_file = scenario_paths(output_dir, CONTROL)
     assert len(pd.read_csv(csv_path)) == 300
     assert manifest_file.is_file()
+
+
+@pytest.mark.parametrize(
+    ("scenario", "period"), [(DATA_DRIFT_LIGHT, "M2"), (DATA_DRIFT_STRONG, "M3")]
+)
+def test_simulate_drift_exit_0(
+    synthetic_root: Path, tmp_path: Path, capsys, scenario: str, period: str
+) -> None:
+    output_dir = tmp_path / "simulation"
+    assert _simulate(synthetic_root, output_dir, scenario=scenario) == cli.EXIT_OK
+    assert f"período simulado {period}" in capsys.readouterr().out
+    csv_path, manifest_file = scenario_paths(output_dir, scenario)
+    assert len(pd.read_csv(csv_path)) == 300
+    assert json.loads(manifest_file.read_text("utf-8"))["scenario"] == scenario
 
 
 def test_simulate_other_source_exit_2_writes_nothing(synthetic_root: Path, tmp_path: Path) -> None:
@@ -117,3 +142,35 @@ def test_simulate_control_on_real_production(tmp_path: Path) -> None:
     assert ids <= set(pd.read_csv(production)[ID_COLUMN])
     for name in ("train", "evaluation"):
         assert ids.isdisjoint(pd.read_csv(root / PARTITION_PATHS[name])[ID_COLUMN])
+
+
+# SHA-256 dos lotes reais com seed 42 (docs/drift.md); o controle é o mesmo da tarefa 2.1.
+REAL_BATCH_SHA256 = {
+    CONTROL: "a5a84be7557213f551294783a7437db8cd7f861034751bcfa5e6c07d5b0062c8",
+    DATA_DRIFT_LIGHT: "f4dcd7ddb27440552fafecb7a2dc5cd2711ec3718eba8aeaccb4abec03e594ba",
+    DATA_DRIFT_STRONG: "08e1981f57b86e7f260ccedc633415936a397eaa4c00abc8a322e567979f4e48",
+}
+
+
+@requires_raw
+def test_simulate_all_scenarios_on_real_production(tmp_path: Path) -> None:
+    root = tmp_path / "data"
+    prepare_datasets(RAW_PATH, root, seed=42)
+    production = pd.read_csv(root / PARTITION_PATHS["production"])
+    seen = set().union(
+        *(pd.read_csv(root / PARTITION_PATHS[name])[ID_COLUMN] for name in ("train", "evaluation"))
+    )
+    output_dir = tmp_path / "simulation"
+    batches = {}
+    for scenario, expected in REAL_BATCH_SHA256.items():
+        assert _simulate(root, output_dir, rows=DEFAULT_ROWS, scenario=scenario) == cli.EXIT_OK
+        csv_path, _ = scenario_paths(output_dir, scenario)
+        assert file_sha256(csv_path) == expected
+        batches[scenario] = batch = pd.read_csv(csv_path)
+        assert batch[ID_COLUMN].is_unique
+        assert set(batch[ID_COLUMN]).isdisjoint(seen)
+
+    # Deslocamento descritivo verificado para seed 42 nestes dados (não é teste de drift).
+    for column in DRIFT_FEATURES:
+        medians = [batches[s][column].median() for s in (DATA_DRIFT_LIGHT, DATA_DRIFT_STRONG)]
+        assert medians[1] < medians[0] < production[column].median()
