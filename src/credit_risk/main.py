@@ -21,6 +21,7 @@ from credit_risk.modeling.train import (
 )
 from credit_risk.monitoring.evidently_report import report_scenarios
 from credit_risk.monitoring.scenario_report import MonitoringInputError, monitor_scenarios
+from credit_risk.monitoring.sensitivity import DEFAULT_SEEDS, sensitivity_analysis
 from credit_risk.simulation.invalid_batch import manifest_path, write_invalid_batch
 from credit_risk.simulation.scenarios import (
     DEFAULT_ROWS,
@@ -37,6 +38,7 @@ from credit_risk.validation.contracts import (
     validate_batch,
 )
 
+ALL_SCENARIOS = "all"
 EXIT_OK = 0
 EXIT_INPUT_ERROR = 2
 EXIT_CONTRACT_VIOLATION = 3
@@ -153,29 +155,34 @@ def _cmd_simulate(args: argparse.Namespace) -> int:
     try:
         verify_production_source(args.input, args.split_manifest)
         source = read_batch_csv(args.input)
-        manifest = write_scenario(
-            args.input,
-            source,
-            args.output_dir,
-            args.split_manifest,
-            seed=args.seed,
-            n_rows=args.rows,
-            scenario=args.scenario,
-        )
+        scenarios = list(SCENARIOS) if args.scenario == ALL_SCENARIOS else [args.scenario]
+        manifests = [
+            write_scenario(
+                args.input,
+                source,
+                args.output_dir,
+                args.split_manifest,
+                seed=args.seed,
+                n_rows=args.rows,
+                scenario=scenario,
+            )
+            for scenario in scenarios
+        ]
     except (SimulationInputError, *CSV_READ_ERRORS) as exc:
         print(f"Erro de entrada: {exc}", file=sys.stderr)
         return EXIT_INPUT_ERROR
     except ContractViolationError as exc:
         print(f"Origem inválida; nada gerado:\n{exc.report.summary()}", file=sys.stderr)
         return EXIT_CONTRACT_VIOLATION
-    csv_path, manifest_file = scenario_paths(args.output_dir, args.scenario)
-    print(
-        f"Cenário {manifest['scenario']} (período simulado {manifest['period']}): "
-        f"{manifest['rows']} linhas, seed {manifest['seed']}, "
-        f"taxa observada {manifest['default_rate']:.2%} -> {csv_path}"
-    )
-    print(f"Drift: {manifest['drift_assessment']}")
-    print(f"Manifesto salvo em {manifest_file}")
+    for manifest in manifests:
+        csv_path, manifest_file = scenario_paths(args.output_dir, manifest["scenario"])
+        print(
+            f"Cenário {manifest['scenario']} (período simulado {manifest['period']}): "
+            f"{manifest['rows']} linhas, seed {manifest['seed']}, "
+            f"taxa observada {manifest['default_rate']:.2%} -> {csv_path}"
+        )
+        print(f"Drift: {manifest['drift_assessment']}")
+        print(f"Manifesto salvo em {manifest_file}")
     return EXIT_OK
 
 
@@ -222,6 +229,33 @@ def _cmd_report(args: argparse.Namespace) -> int:
             f"{row['features_with_drift']} features [{drift}]"
         )
     print(f"Relatórios HTML/JSON Evidently salvos em {args.output_dir}/<cenário>/")
+    return EXIT_OK
+
+
+def _cmd_sensitivity(args: argparse.Namespace) -> int:
+    try:
+        verify_production_source(args.input, args.split_manifest)
+        summary = sensitivity_analysis(
+            args.input, args.reference, args.model_dir, args.output_dir, args.seeds, args.rows
+        )
+    except (SimulationInputError, MonitoringInputError, *CSV_READ_ERRORS) as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    except ContractViolationError as exc:
+        print(f"Análise bloqueada pelo contrato:\n{exc.report.summary()}", file=sys.stderr)
+        return EXIT_CONTRACT_VIOLATION
+    except ModelLoadError as exc:
+        print(f"Erro no modelo: {exc}", file=sys.stderr)
+        return EXIT_MODEL_ERROR
+    for row in summary.to_dict("records"):
+        print(
+            f"{row['scenario']} ({row['seeds']} seeds): algum drift {row['any_drift_rate']:.0%}, "
+            f"LIMIT_BAL {row['LIMIT_BAL_detection_rate']:.0%}, "
+            f"PAY_AMT1 {row['PAY_AMT1_detection_rate']:.0%}, "
+            f"queda ROC-AUC {row['roc_auc_drop_rate']:.0%}, "
+            f"ROC-AUC [{row['roc_auc_min']}, {row['roc_auc_max']}]"
+        )
+    print(f"Execuções, resumo e configuração salvos em {args.output_dir}")
     return EXIT_OK
 
 
@@ -296,7 +330,12 @@ def build_parser() -> argparse.ArgumentParser:
     simulate = commands.add_parser(
         "simulate", help="gera lote simulado a partir do holdout de produção + manifesto"
     )
-    simulate.add_argument("--scenario", choices=sorted(SCENARIOS), required=True, help="cenário")
+    simulate.add_argument(
+        "--scenario",
+        choices=[*sorted(SCENARIOS), ALL_SCENARIOS],
+        required=True,
+        help=f"cenário ou '{ALL_SCENARIOS}' (M1–M4 em sequência)",
+    )
     simulate.add_argument(
         "--input",
         type=Path,
@@ -366,6 +405,42 @@ def build_parser() -> argparse.ArgumentParser:
         "--output-dir", type=Path, default=Path("reports/drift"), help="destino dos relatórios"
     )
     report.set_defaults(func=_cmd_report)
+
+    sensitivity = commands.add_parser(
+        "sensitivity", help="variação dos resultados de drift entre seeds (parâmetros congelados)"
+    )
+    sensitivity.add_argument(
+        "--seeds", type=int, default=DEFAULT_SEEDS, help="usa as seeds 1..N (padrão: 20)"
+    )
+    sensitivity.add_argument(
+        "--input",
+        type=Path,
+        default=Path("data/production/production.csv"),
+        help="holdout de produção (conferido pelo manifesto da separação)",
+    )
+    sensitivity.add_argument(
+        "--split-manifest",
+        type=Path,
+        default=Path("data") / MANIFEST_NAME,
+        help="manifesto da separação com o hash da produção",
+    )
+    sensitivity.add_argument(
+        "--reference",
+        type=Path,
+        default=Path("data") / PARTITION_PATHS["train"],
+        help="referência de drift (treino)",
+    )
+    sensitivity.add_argument(
+        "--model-dir", type=Path, default=Path("artifacts/model"), help="modelo e metadados"
+    )
+    sensitivity.add_argument("--rows", type=int, default=DEFAULT_ROWS, help="linhas por lote")
+    sensitivity.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("reports/drift/sensitivity"),
+        help="destino dos resultados",
+    )
+    sensitivity.set_defaults(func=_cmd_sensitivity)
     return parser
 
 

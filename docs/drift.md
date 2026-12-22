@@ -194,7 +194,7 @@ Saídas em `reports/drift/` (não versionado): `<cenário>/drift_stats.csv` (uma
 | M4 concept drift | **sintéticos** | **0,7027 (−0,0560)** | 0,5259 (+0,0040) | 0,7048 | **0,2799 (−0,0773)** | 0,4007 (−0,0656) | 27,87% | 11,07% |
 
 - **Data drift não implicou queda de desempenho:** no M3 o ROC-AUC não caiu (+0,0107). Mudar P(X) mantendo P(Y|X) observada não degradou o modelo nestes dados.
-- **No M4 o indicador de queda de ROC-AUC (≥ 0,05) é acionado**, sem nenhuma feature com drift. As previsões são idênticas às do M1 (mesma X, taxa prevista 11,07%); só os rótulos mudaram. As métricas do M4 usam rótulos sintéticos e não são desempenho real.
+- **No M4 o indicador de queda de ROC-AUC (≥ 0,05) é acionado** com a seed 42, sem nenhuma feature com drift. Entre as seeds 1 a 20 ele só é acionado em 25% delas (ver [Sensibilidade à seed](#sensibilidade-à-seed-tarefa-26)): a seed 42 está entre as mais desfavoráveis ao modelo. As previsões são idênticas às do M1 (mesma X, taxa prevista 11,07%); só os rótulos mudaram. As métricas do M4 usam rótulos sintéticos e não são desempenho real.
 - O AP do M4 sobe levemente (+0,0040) porque o AP depende da prevalência, que aumentou; por isso o ROC-AUC e o recall são os indicadores mais informativos aqui.
 
 ### Segmento do choque (`BILL_AMT1 / LIMIT_BAL ≥ 0,8` e `PAY_0 ≤ 0`)
@@ -215,7 +215,7 @@ O modelo dá a mesma probabilidade média (0,14) ao segmento no M1 e no M4, mas 
 | M1 | não | não | linha de base |
 | M2 | não detectado pela regra (só KS) | não | deslocamento pequeno demais para o critério |
 | M3 | sim, nas 2 features-alvo | não | data drift sem degradação |
-| M4 | não | sim, concentrada no segmento | concept drift simulado |
+| M4 | não | sim, concentrada no segmento (pareada contra o M1 em 20 de 20 seeds; indicador fixo de 0,05 em 5 de 20) | concept drift simulado |
 
 A taxa de inadimplência sozinha não separa M3 (25,60%) de M4 (27,87%); quem separa é a combinação de testes em X com o desempenho medido com rótulos. Os rótulos do M4 são sintéticos, e esta comparação não demonstra causalidade.
 
@@ -253,15 +253,62 @@ Nos quatro cenários, nenhuma feature tem drift pelo Evidently sem também ter p
 - **Conteúdo do HTML:** são passadas ao Evidently só as 20 features do modelo, sem `ID` e sem rótulo. Os gráficos inspecionados contêm agregados (médias por blocos de cerca de 20 linhas na ordem do lote, faixas de ±1 desvio-padrão e distribuições). Não foram encontrados registros individuais nos componentes inspecionados, mas nem todos os gráficos foram verificados um a um; antes de publicar qualquer HTML, revise o conteúdo.
 - A legibilidade do HTML no navegador precisa ser confirmada por Marcelo (abrir `reports/drift/data_drift_strong/evidently.html` localmente, de preferência sem internet).
 
+## Sensibilidade à seed (tarefa 2.6)
+
+Todos os resultados acima usam a seed 42. Para medir quanto eles dependem dela, os quatro cenários foram regenerados **em memória** com as seeds 1 a 20, com os mesmos mecanismos e parâmetros congelados (k = 1 e 3, p = 0,3, segmento, ε, faixas, α, regra de drift e indicador de 0,05). Para cada seed e cenário, aplicou-se a regra de drift da tarefa 2.4 e calculou-se o ROC-AUC do modelo congelado. Nenhum parâmetro foi alterado depois de ver os resultados; os resultados oficiais continuam sendo os da seed 42.
+
+```bash
+uv run --offline python -m credit_risk.main sensitivity --seeds 20
+```
+
+Saídas em `reports/drift/sensitivity/` (não versionado): `runs.csv` (uma linha por seed e cenário), `summary.csv` e `config.json`. Reproduzíveis byte a byte. A origem é conferida pelo manifesto da separação (exit 2 se divergir), e o modelo, pelo SHA-256 (exit 4).
+
+### Medidas declaradas antes da execução (seeds 1 a 20)
+
+| Cenário | Alguma feature com drift | `LIMIT_BAL` detectada | `PAY_AMT1` detectada | Outras features detectadas | Indicador de queda de ROC-AUC | ROC-AUC mín. / mediana / máx. | Maior PSI (faixa) |
+|---|---:|---:|---:|---:|---:|---|---|
+| M1 controle | **0 de 20** | 0 | 0 | 0 | 0 de 20 | 0,7435 / 0,7672 / 0,7805 | 0,005 a 0,012 |
+| M2 leve | 0 de 20 | 0 | 0 | 0 | 0 de 20 | 0,7542 / 0,7673 / 0,7837 | 0,020 a 0,034 |
+| M3 forte | 20 de 20 | **20 de 20** | **20 de 20** | 0 | 0 de 20 | 0,7579 / 0,7654 / 0,7739 | 0,132 a 0,176 |
+| M4 concept drift (rótulos sintéticos) | 0 de 20 | 0 | 0 | 0 | **5 de 20** | 0,6954 / 0,7131 / 0,7315 | 0,005 a 0,012 |
+
+- **Controle:** nenhum falso alarme em 20 seeds. Isso é uma frequência observada em 20 repetições, não uma estimativa precisa da taxa de falso alarme; com 0 eventos em 20, uma taxa de até cerca de 14% ainda seria compatível com os dados (limite superior exato unilateral de 95%: 1 − 0,05^(1/20) ≈ 0,139).
+- **M2:** o deslocamento leve nunca passou da regra combinada (maior PSI 0,034). Com k = 1, a regra não detecta este nível de mudança.
+- **M3:** as duas features-alvo foram detectadas em todas as seeds, e nenhuma outra feature foi apontada.
+- **M4:** nenhuma feature com drift em X, em nenhuma seed. Já o indicador fixo de queda de ROC-AUC (≥ 0,05 contra a avaliação, 0,7587) só foi acionado em 5 das 20 seeds: a queda mediana foi de 0,0456, abaixo do limite. **O resultado da seed 42 (−0,0560) é favorável à detecção em comparação com a maioria das seeds.**
+
+### Medida adicional, definida depois de ver os resultados
+
+Como o M4 tem exatamente a X do M1 da mesma seed, a comparação natural é **pareada**: ROC-AUC do M4 menos ROC-AUC do M1, seed a seed. Esta medida não fazia parte das medidas declaradas e é apresentada apenas como descrição.
+
+| Medida | Mín. | Mediana | Máx. |
+|---|---:|---:|---:|
+| ROC-AUC M4 − M1, mesma seed | −0,0626 | −0,0509 | −0,0372 |
+
+A queda pareada é negativa em todas as 20 seeds, e o maior ROC-AUC do M4 (0,7315) fica abaixo do menor do M1 (0,7435). Ou seja, o choque simulado sempre piora o modelo congelado, mas a magnitude fica perto do limite de 0,05: o indicador fixo contra a avaliação tem sensibilidade limitada para este nível de choque. O limite não foi alterado; a calibração dos alertas fica para a etapa 3.
+
 ## Limitações
 
-- **Os rótulos do M4 são sintéticos.** Métricas calculadas com eles medem a reação do modelo congelado ao choque simulado, não o desempenho em inadimplência real.
-- O choque é uma hipótese de cenário; o projeto não afirma que ele ocorra, nem que exista relação causal entre utilização e inadimplência.
+**Dados e simulação**
+- Todos os períodos (M1 a M4) são simulações a partir do holdout de produção, não coortes temporais reais.
+- Os lotes compartilham IDs entre si (todos saem das mesmas 6.001 linhas) e devem ser comparados com a referência, não tratados como amostras independentes entre si. Nenhum ID aparece em treino ou avaliação.
+- A amostragem introduz variação em relação à produção completa (por exemplo, 22,17% de inadimplência no controle contra 22,08% na produção).
+- O data drift é obtido por reponderação de linhas inteiras: features correlacionadas com `LIMIT_BAL` e `PAY_AMT1` também se deslocam, e a taxa de inadimplência muda como consequência da composição.
+- Os cenários são constantes em Python (`src/credit_risk/simulation/scenarios.py`), não `configs/drift_scenarios.yaml`, para não adicionar dependência direta.
 
-- O deslocamento descritivo foi verificado para a seed 42 nestes dados e para as fixtures sintéticas dos testes; não se assume monotonicidade para qualquer seed ou amostra.
-- Os limiares de PSI e a regra combinada são escolhas documentadas, não calibradas em vários controles; com uma única seed, o resultado de falso alarme do M1 é uma observação, não uma taxa estimada.
-- O PSI do Evidently usa faixas de largura igual nas numéricas e é pouco sensível em features muito assimétricas, como as `PAY_AMT`; por isso a decisão de drift do projeto usa a regra da tarefa 2.4.
-- O KS assume variáveis contínuas; nas numéricas com muitos empates (como as `PAY_AMT` com massa em zero) o p-valor é aproximado.
-- O controle **não tem drift detectado** pela regra da tarefa 2.4 (seed 42), o que não prova ausência de qualquer diferença distribucional. O campo `drift_assessment: "não avaliado"` dos manifestos de simulação descreve o momento da geração; os resultados dos testes estão em `reports/drift/`.
-- A amostragem introduz variação amostral em relação à produção completa (taxa de 22,17% contra 22,08%); essa variação faz parte do que o controle deve calibrar.
-- Os cenários são definidos como constantes em Python (`src/credit_risk/simulation/scenarios.py`), não em `configs/drift_scenarios.yaml`, para não adicionar dependência direta.
+**Rótulos e desempenho**
+- **Os rótulos do M4 são sintéticos.** Métricas com eles medem a reação do modelo congelado ao choque simulado, não o desempenho em inadimplência real.
+- O choque é uma hipótese de cenário; o projeto não afirma que ele ocorra, nem que exista relação causal entre utilização e inadimplência. A simulação altera P(X) (M2, M3) ou P(Y|X) (M4) por construção, mas isso não comprova empiricamente igualdade ou diferença das distribuições condicionais reais.
+- O indicador de queda de ROC-AUC (≥ 0,05) foi acionado no M4 com a seed 42, mas só em 5 de 20 seeds: a sensibilidade dele para este nível de choque é limitada.
+
+**Testes estatísticos**
+- Os limiares de PSI (0,10 e 0,25) são heurísticas de mercado, não regra universal. A regra combinada foi fixada antes da execução e não foi calibrada para estes dados.
+- A taxa de falso alarme do controle (0 em 20 seeds) é uma frequência em 20 repetições, compatível com taxas de até cerca de 14%.
+- Com k = 1 (M2), a regra não detecta o deslocamento em nenhuma seed; o KS sozinho rejeitaria, mas o PSI indica magnitude baixa.
+- O KS assume variáveis contínuas; nas numéricas com muitos empates (como as `PAY_AMT`, com massa em zero) o p-valor é aproximado.
+- O PSI do Evidently 0.7.23 usa faixas de largura igual nas numéricas e é pouco sensível em features muito assimétricas, como as `PAY_AMT`; por isso a decisão de drift do projeto usa a regra da tarefa 2.4.
+- O campo `drift_assessment: "não avaliado"` dos manifestos de simulação descreve o momento da geração; os resultados dos testes estão em `reports/drift/`. "Sem drift detectado" significa que a regra não apontou drift, não que não exista nenhuma diferença distribucional.
+
+**Relatórios**
+- O HTML do Evidently não é reproduzível byte a byte (identificadores gerados a cada execução); JSON e CSV são.
+- Revise o conteúdo de qualquer HTML antes de publicá-lo. A legibilidade no navegador depende de confirmação humana.

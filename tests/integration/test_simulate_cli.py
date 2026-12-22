@@ -89,6 +89,30 @@ def test_simulate_drift_exit_0(
     assert json.loads(manifest_file.read_text("utf-8"))["scenario"] == scenario
 
 
+def test_simulate_all_matches_individual_runs(synthetic_root: Path, tmp_path: Path) -> None:
+    together, apart = tmp_path / "together", tmp_path / "apart"
+    assert _simulate(synthetic_root, together, scenario="all") == cli.EXIT_OK
+    for scenario in (CONTROL, DATA_DRIFT_LIGHT, DATA_DRIFT_STRONG, CONCEPT_DRIFT):
+        assert _simulate(synthetic_root, apart, scenario=scenario) == cli.EXIT_OK
+        assert file_sha256(scenario_paths(together, scenario)[0]) == file_sha256(
+            scenario_paths(apart, scenario)[0]
+        )
+
+
+def test_simulate_all_invalid_source_writes_nothing(tmp_path: Path) -> None:
+    root = tmp_path / "data"
+    production = root / PARTITION_PATHS["production"]
+    production.parent.mkdir(parents=True)
+    invalid = synthetic_valid_frame(n=600, seed=7)
+    invalid.loc[0, "EDUCATION"] = 7
+    invalid.to_csv(production, index=False)
+    manifest = {"partitions": {"production": {"sha256": file_sha256(production)}}}
+    (root / "split_manifest.json").write_text(json.dumps(manifest), "utf-8")
+    output_dir = tmp_path / "simulation"
+    assert _simulate(root, output_dir, scenario="all") == cli.EXIT_CONTRACT_VIOLATION
+    assert not output_dir.exists()
+
+
 def test_simulate_other_source_exit_2_writes_nothing(synthetic_root: Path, tmp_path: Path) -> None:
     other = tmp_path / "other.csv"
     synthetic_valid_frame(n=600, seed=8).to_csv(other, index=False)
