@@ -5,9 +5,10 @@ import pandas as pd
 import pytest
 
 from credit_risk import main as cli
-from credit_risk.data.loader import ID_COLUMN, file_sha256
+from credit_risk.data.loader import ID_COLUMN, TARGET, file_sha256
 from credit_risk.data.prepare import PARTITION_PATHS, prepare_datasets
 from credit_risk.simulation.scenarios import (
+    CONCEPT_DRIFT,
     CONTROL,
     DATA_DRIFT_LIGHT,
     DATA_DRIFT_STRONG,
@@ -74,7 +75,8 @@ def test_simulate_control_exit_0(synthetic_root: Path, tmp_path: Path, capsys) -
 
 
 @pytest.mark.parametrize(
-    ("scenario", "period"), [(DATA_DRIFT_LIGHT, "M2"), (DATA_DRIFT_STRONG, "M3")]
+    ("scenario", "period"),
+    [(DATA_DRIFT_LIGHT, "M2"), (DATA_DRIFT_STRONG, "M3"), (CONCEPT_DRIFT, "M4")],
 )
 def test_simulate_drift_exit_0(
     synthetic_root: Path, tmp_path: Path, capsys, scenario: str, period: str
@@ -149,6 +151,7 @@ REAL_BATCH_SHA256 = {
     CONTROL: "a5a84be7557213f551294783a7437db8cd7f861034751bcfa5e6c07d5b0062c8",
     DATA_DRIFT_LIGHT: "f4dcd7ddb27440552fafecb7a2dc5cd2711ec3718eba8aeaccb4abec03e594ba",
     DATA_DRIFT_STRONG: "08e1981f57b86e7f260ccedc633415936a397eaa4c00abc8a322e567979f4e48",
+    CONCEPT_DRIFT: "6c645e35c9c873e1fda92d732fb70f38071fb09d1627b361d623d1a80a2924e3",
 }
 
 
@@ -174,3 +177,12 @@ def test_simulate_all_scenarios_on_real_production(tmp_path: Path) -> None:
     for column in DRIFT_FEATURES:
         medians = [batches[s][column].median() for s in (DATA_DRIFT_LIGHT, DATA_DRIFT_STRONG)]
         assert medians[1] < medians[0] < production[column].median()
+
+    # Concept drift: mesma X e IDs do controle; só rótulos 0 -> 1 mudam.
+    control, concept = batches[CONTROL], batches[CONCEPT_DRIFT]
+    features = [c for c in control.columns if c != TARGET]
+    pd.testing.assert_frame_equal(concept[features], control[features])
+    changed = concept[TARGET] != control[TARGET]
+    assert (control.loc[changed, TARGET] == 0).all()
+    manifest = json.loads(scenario_paths(output_dir, CONCEPT_DRIFT)[1].read_text("utf-8"))
+    assert manifest["label_changes"]["flipped_0_to_1"] == int(changed.sum()) == 171

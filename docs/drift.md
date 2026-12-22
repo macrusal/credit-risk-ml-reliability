@@ -28,7 +28,7 @@ Resultado (2026-12-22, seed 42):
 | Inadimplentes observados | 665 (22,17%; produção: 22,08%) |
 | Contratos | `training` válido, `inference` válido |
 | `control.csv` SHA-256 | `a5a84be7557213f551294783a7437db8cd7f861034751bcfa5e6c07d5b0062c8` |
-| `control_manifest.json` SHA-256 | `b1d94219013fcbf927308ce3285062914741c59d198e6c4c11a51c9daa9615c1` |
+| `control_manifest.json` SHA-256 | `640c0dc601e5f1700ae73fbc322f5872b0096a23a4b129520f29a08632748294` (2.3, com `label_source`; na 2.1 era `b1d94219…15c1`) |
 | Origem SHA-256 | `8824719623be91400dc5083dc78fa1af19f4faa67319b5f71f1f0d5e541b0482` |
 
 O manifesto (`data/simulation/control_manifest.json`) registra cenário, período, `simulated: true`, seed, contagens, método, hashes da origem e da saída, resultado dos contratos e `drift_assessment: "não avaliado (testes estatísticos na tarefa 2.4)"`.
@@ -83,11 +83,11 @@ Os testes da tarefa 2.4 podem, portanto, apontar drift em features que não são
 | Arquivo | SHA-256 |
 |---|---|
 | `data_drift_light.csv` | `f4dcd7ddb27440552fafecb7a2dc5cd2711ec3718eba8aeaccb4abec03e594ba` |
-| `data_drift_light_manifest.json` | `555d8340188063de5edd2e3b0a47bd71165815bccdc80dab36115b0b77e04555` |
+| `data_drift_light_manifest.json` | `6c093b4395de133e25524efbe92396047914e27b572b5b2672bd0f9bf2442390` (2.3, com `label_source`) |
 | `data_drift_strong.csv` | `08e1981f57b86e7f260ccedc633415936a397eaa4c00abc8a322e567979f4e48` |
-| `data_drift_strong_manifest.json` | `8a7068d914908273cc635ed05a04c33ff2d5620587dbab62895d75110e4ba5c2` |
+| `data_drift_strong_manifest.json` | `837a51b8d3fbf259c79e20ab6686582d72ac8f4178718bdc4d329f4b88eff0f5` (2.3, com `label_source`) |
 
-O manifesto dos cenários de drift acrescenta ao do controle: `target_features`, `intensity_k`, a fórmula dos pesos (`weights`) e `descriptive_shift` (medianas e médias das features-alvo na origem e no lote, com a nota "estatística descritiva; não é teste de drift"). O controle continua com os mesmos hashes da tarefa 2.1.
+O manifesto dos cenários de drift acrescenta ao do controle: `target_features`, `intensity_k`, a fórmula dos pesos (`weights`) e `descriptive_shift` (medianas e médias das features-alvo na origem e no lote, com a nota "estatística descritiva; não é teste de drift"). O CSV do controle continua com o mesmo hash da tarefa 2.1. Na tarefa 2.3, todos os manifestos ganharam o campo `label_source` (`observado` em M1–M3), o que mudou os hashes dos manifestos, mas não os dos CSVs.
 
 ### IDs entre cenários
 
@@ -103,7 +103,49 @@ Os lotes devem ser comparados com a referência de treino, não tratados como am
 
 Os três cenários foram reproduzidos do zero num diretório isolado (`prepare` e depois `simulate`), com CSVs e manifestos idênticos byte a byte.
 
+## Cenário de concept drift (M4, tarefa 2.3)
+
+**Mecanismo:** X fixa e choque hipotético nos rótulos de um segmento definido só por X.
+
+1. As features e os IDs são os do controle M1: a mesma amostra, na mesma ordem, recriada a partir da produção verificada. P(X) é idêntica entre M1 e M4 por construção.
+2. **Segmento hipotético "alavancados em dia":** `BILL_AMT1 / LIMIT_BAL ≥ 0,8` e `PAY_0 ≤ 0`, ou seja, alta utilização do limite sem atraso no último mês. A regra não usa o alvo nem atributos sensíveis (`SEX`, `AGE`, `MARRIAGE`).
+3. **Choque:** no segmento, cada rótulo observado 0 passa a 1 com probabilidade **p = 0,3** (sorteio uniforme com `numpy.random.default_rng(42)`). Fora do segmento os rótulos observados são mantidos, e nunca há mudança de 1 para 0. Em termos de mecanismo: P'(Y=1|X∈S) = P(Y=1|X∈S) + p·(1 − P(Y=1|X∈S)).
+4. **Controle com a mesma X e sem choque:** é o próprio M1. Um teste confirma que o mecanismo com p = 0 reproduz o controle.
+
+Não é inversão aleatória de rótulos: a mudança se restringe a um segmento definido, numa única direção e com probabilidade documentada. O modelo baseline **não** é usado para gerar os rótulos, o que evita dependência circular entre o gerador e o modelo avaliado. A narrativa (um choque econômico que atinge clientes muito endividados, mesmo em dia) é hipotética e não foi observada nos dados. O valor p = 0,3 fica congelado para as tarefas seguintes.
+
+```bash
+uv run --offline python -m credit_risk.main simulate --scenario concept_drift --seed 42
+```
+
+### Resultados (2026-12-22, seed 42)
+
+| Medida | M1 controle (observado) | M4 concept drift (sintético) |
+|---|---:|---:|
+| Linhas no segmento | 582 (19,4%) | 582 (19,4%) |
+| Negativos elegíveis no segmento | 487 | — |
+| Rótulos 0 → 1 | — | 171 (35,1% dos elegíveis) |
+| Inadimplência no segmento | 16,32% | 45,70% |
+| Inadimplência fora do segmento | 23,6% | 23,6% |
+| Inadimplência total | 22,17% (665) | 27,87% (836) |
+
+Com p = 0,3, o esperado seriam cerca de 146 mudanças (30% de 487); o sorteio com seed 42 produziu 171 (35,1%). É variação amostral do sorteio, registrada como resultado: p e a seed não foram alterados.
+
+A taxa total do M4 (27,87%) é próxima da do M3 (25,60%), mas por mecanismos diferentes: no M3 muda a composição da população, P(X), com rótulos observados; no M4, P(X) é a mesma do controle e muda o rótulo dentro do segmento. Portanto, a taxa de inadimplência sozinha não distingue data drift de concept drift. A distinção deverá vir da comparação de X com a referência e do desempenho do modelo congelado com rótulos (tarefa 2.4).
+
+Nos lotes M1–M3, com rótulos observados, o segmento tem tamanho e taxa parecidos (M1 582 / 16,3%; M2 572 / 18,4%; M3 559 / 17,4%).
+
+| Arquivo | SHA-256 |
+|---|---|
+| `concept_drift.csv` | `6c645e35c9c873e1fda92d732fb70f38071fb09d1627b361d623d1a80a2924e3` |
+| `concept_drift_manifest.json` | `64acb3b2fa329196b285996008fbf31cd7196d3219044465e44ba32ed97ea83c` |
+
+O manifesto registra `label_source: "sintético"`, a regra do segmento, `shock_probability`, as contagens em `label_changes` e a nota "Rótulos sintéticos gerados por regra documentada; não são observações reais de inadimplência". Os quatro cenários foram reproduzidos do zero num diretório isolado, com CSVs e manifestos idênticos byte a byte.
+
 ## Limitações
+
+- **Os rótulos do M4 são sintéticos.** Métricas calculadas com eles medem a reação do modelo congelado ao choque simulado, não o desempenho em inadimplência real.
+- O choque é uma hipótese de cenário; o projeto não afirma que ele ocorra, nem que exista relação causal entre utilização e inadimplência.
 
 - O deslocamento descritivo foi verificado para a seed 42 nestes dados e para as fixtures sintéticas dos testes; não se assume monotonicidade para qualquer seed ou amostra.
 - O controle **não é declarado livre de drift**: ele não sofre manipulação artificial, mas a ausência de drift estatístico só será afirmada (ou não) após os testes PSI/KS da tarefa 2.4.
