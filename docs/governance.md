@@ -1,6 +1,6 @@
 # Governança de dados
 
-Etapa 4. Este documento cresce a cada tarefa: inventário, propósito, minimização e risco de identificação (4.1). Privacidade, base legal hipotética, retenção e acesso (4.2), disparidades por grupo (4.3) e análise causal (4.4) vêm nas próximas tarefas.
+Etapa 4. Este documento cresce a cada tarefa: inventário, propósito, minimização e risco de identificação (4.1) e privacidade, base legal hipotética, retenção, acesso e Privacy by Design/Default (4.2). Disparidades por grupo (4.3) e análise causal (4.4) vêm nas próximas tarefas.
 
 ## Contexto (4.1)
 
@@ -107,3 +107,101 @@ Em todas as bases a menor classe tem 1 registro. Leitura:
 - A unicidade é medida só com os atributos do dataset; não modela dados externos nem adversários.
 - As combinações Q1 a Q3 são uma seleção fixada a priori, não uma busca exaustiva; combinações com `PAY_*` ou `BILL_AMT*` seriam ainda mais únicas.
 - O inventário vale para o código desta versão; novos pontos de gravação precisam ser adicionados aqui.
+
+## Enquadramento legal (4.2)
+
+**Não é parecer jurídico nem afirmação de conformidade.** As referências abaixo foram conferidas por Marcelo no texto consolidado do Planalto; as paráfrases são resumos de trabalho e não substituem o texto oficial:
+
+- LGPD, Lei 13.709/2018: <https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm>
+- Cadastro Positivo, Lei 12.414/2011: <https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12414.htm>
+
+| Dispositivo | Paráfrase de trabalho | Como se aplica aqui |
+|---|---|---|
+| LGPD, art. 3º | âmbito: tratamento no território nacional, voltado à oferta a pessoas no Brasil ou de dados coletados no Brasil | **fintech hipotética:** aplicável. **Acadêmico:** dataset coletado em Taiwan, tratado no Brasil; o enquadramento não é presumido |
+| LGPD, art. 4º, II, b | a lei não se aplica a tratamento para fins exclusivamente acadêmicos, aplicando-se nesse caso os arts. 7º e 11 | **acadêmico:** mesmo nessa hipótese, exige base legal (art. 7º) e cuidado com dados sensíveis (art. 11); por isso o projeto adota as mesmas salvaguardas do cenário hipotético |
+| LGPD, art. 5º, II | define dado pessoal sensível (origem racial ou étnica, convicção religiosa, opinião política, filiação, saúde, vida sexual, genético ou biométrico) | `SEX`, `AGE` e `MARRIAGE` **não** estão na lista, mas são atributos com risco de discriminação; tratados como protegidos para auditoria |
+| LGPD, art. 6º | princípios, incluindo necessidade, transparência, segurança, prevenção, **não discriminação** (IX) e responsabilização (X) | matriz de controles abaixo |
+| LGPD, art. 7º, X | base legal de proteção do crédito | **fintech hipotética:** base legal candidata para o escore; a escolha final caberia ao controlador |
+| LGPD, art. 12 | dado anonimizado não é dado pessoal, salvo quando a anonimização puder ser revertida com esforços razoáveis | os dados **não** são tratados como anonimizados: a 4.1 mostrou registros únicos por quase-identificadores |
+| LGPD, arts. 15 e 16 | término do tratamento (finalidade atingida, fim do prazo, pedido do titular, determinação da autoridade) e eliminação, com conservação apenas em hipóteses previstas, como obrigação legal ou estudo com anonimização sempre que possível | política de retenção abaixo |
+| LGPD, art. 18 | direitos do titular: confirmação, acesso, correção, anonimização, bloqueio ou eliminação, portabilidade, informação, revogação | fluxo proposto abaixo |
+| LGPD, art. 20 | direito de solicitar revisão de decisões tomadas unicamente com base em tratamento automatizado, inclusive de perfil de crédito; informação clara sobre critérios, observado o segredo comercial | **fintech hipotética:** o escore não decide sozinho; revisão humana proposta |
+| LGPD, art. 37 | registro das operações de tratamento pelo controlador e pelo operador | JSONL e MLflow registram as operações do pipeline (parcial: não registram acesso humano aos arquivos) |
+| LGPD, art. 46 | medidas de segurança técnicas e administrativas, desde a concepção | Privacy by Design abaixo |
+| Lei 12.414/2011, art. 7º-A | veda, na nota de crédito de banco de dados regido por essa lei, informações não vinculadas ao risco de crédito e as relacionadas, entre outras, a origem social e étnica, saúde, informação genética, **sexo** e convicções | **só se** a fintech hipotética operar no âmbito dessa lei (banco de dados de cadastro positivo); o modelo já exclui `SEX`, o que não elimina proxies (4.3) |
+
+**Dois contextos.** No **acadêmico**, o projeto não decide sobre pessoas e não declara um regime jurídico; adota as salvaguardas como boa prática. A origem estrangeira e a disponibilidade pública do dataset **não** são tratadas como exclusão automática da LGPD nem como anonimização. No **hipotético**, as medidas abaixo são **propostas de governança** que um controlador avaliaria com seu jurídico e encarregado.
+
+## Princípios e controles (art. 6º)
+
+Cada evidência é um teste ou arquivo deste repositório; `tests/unit/test_governance_evidence.py` confere que todas as referências a testes existem.
+
+| Princípio | Controle no projeto | Evidência | Lacuna e proposta (cenário hipotético) |
+|---|---|---|---|
+| Finalidade e adequação | uso restrito à estimativa de risco e à sustentação do modelo | `docs/governance.md` (contexto) | finalidade declarada ao titular em aviso de privacidade |
+| Necessidade | `ID`, `SEX`, `AGE`, `MARRIAGE` fora do modelo | `artifacts/model/metadata.json` (`features.excluded`); `tests/unit/test_train.py::test_excluded_features_do_not_change_scores` | cópia demográfica separada, só para auditoria |
+| Qualidade | contrato rejeita o lote inteiro antes da inferência | `tests/unit/test_contracts.py::test_hard_rule_rejects_batch`; `tests/integration/test_predict_cli.py::test_predict_invalid_batch_exit_3_leaves_output_untouched` | processo de correção na origem |
+| Transparência | modelo linear (regressão logística) com coeficientes inspecionáveis; métricas e limites documentados | `docs/model.md` | **sem explicação individual**; propor motivos principais por decisão |
+| Segurança | tracking só local, destinos remotos recusados, telemetria desligada, nenhuma conexão de rede | `tests/unit/test_tracking.py::test_non_local_or_escaping_uri_is_rejected`; `tests/unit/test_tracking.py::test_telemetry_disabled_by_package_outside_test_environment`; `tests/integration/test_run_batch_cli.py::test_run_batch_opens_no_network_connection` | criptografia em repouso, autenticação, segregação de ambientes |
+| Prevenção | logs e artefatos sem IDs nem valores individuais; mensagens de exceção não gravadas | `tests/integration/test_run_batch_cli.py::test_logs_tags_and_artifacts_have_no_ids_or_unlisted_fields`; `tests/integration/test_run_batch_cli.py::test_unexpected_error_closes_run_failed_without_leaking_message`; `tests/unit/test_contracts.py::test_report_and_logs_hide_values_and_ids` | revisão periódica de saídas (ex.: a EDA, abaixo) |
+| Não discriminação | atributos protegidos fora do modelo; auditoria por grupo com supressão de grupos pequenos | 4.3 (pendente) | monitorar disparidades a cada lote |
+| Livre acesso | — | — | canal do titular (art. 18) |
+| Responsabilização | execuções correlacionadas por `batch_id` e `run_id`; hashes de dados e modelo | `tests/unit/test_observability.py::test_jsonl_keeps_only_allowed_fields_and_context`; `tests/unit/test_train.py::test_load_rejects_tampered_model` | registro de acesso humano e de decisões revisadas |
+
+## Direitos do titular e revisão (arts. 18 e 20), cenário hipotético
+
+O projeto não decide sobre pessoas; o fluxo é **proposto**, não implementado.
+
+1. **Decisão:** o escore apoia a decisão; recusa ou redução de limite passa por regra de negócio e pode ser revista por pessoa habilitada.
+2. **Pedido de revisão:** o titular solicita; um analista revê com os dados de entrada, o escore, o modelo (`model_sha256`) e o lote (`batch_id`), sem reexecutar sobre dados diferentes.
+3. **Informação:** critérios principais em linguagem clara (variáveis de maior peso no modelo linear), ressalvado o segredo comercial.
+4. **Acesso, correção e eliminação:** localizados pelo `ID` nos destinos individuais do inventário (partições, lotes, arquivos de predição); destinos agregados não contêm o titular.
+
+## Retenção e descarte (arts. 15 e 16)
+
+Prazos não são fixados aqui: em cada caso, **o prazo é definido pelo controlador conforme a obrigação legal ou regulatória aplicável**.
+
+| Destino | Gatilho de término | Eliminação | O que pode permanecer |
+|---|---|---|---|
+| Dataset bruto e partições (`data/`) | finalidade atingida; fim do prazo; pedido do titular | apagar os arquivos e cópias | nada individual |
+| Lotes simulados e inválido | fim da demonstração | regenerar sob demanda (`simulate`, `make-invalid`) | manifestos agregados |
+| Arquivos de predição (`data/predictions/`) | fim do uso da decisão | apagar; são dado inferido vinculado ao `ID` | taxas agregadas no MLflow |
+| Modelo (`artifacts/model/`) | substituição do modelo | apagar após o período de auditoria | metadados e métricas |
+| `mlruns/`, `logs/`, `reports/` | fim do período de auditoria | apagar as pastas | relatório final agregado |
+
+**Acadêmico:** após a avaliação da FIAP, eliminar `data/`, `artifacts/`, `mlruns/`, `logs/`, `reports/` e `build/` da máquina local, decisão e execução de quem opera ([operations.md](operations.md#9-limpeza)). O repositório versionado não contém dados.
+
+## Controle de acesso e segurança (arts. 37 e 46)
+
+| Perfil (hipotético) | Acesso |
+|---|---|
+| Ciência de dados | partições sem atributos demográficos; modelo; relatórios agregados |
+| Operação | lotes de entrada, MLflow e logs (agregados) |
+| Auditoria de vieses | cópia demográfica, só para métricas por grupo |
+| Encarregado (DPO) | inventário, registro de operações e pedidos de titulares |
+
+**Já protegido por padrão no projeto:** dados, modelos, banco de tracking, logs e relatórios fora do Git (testado); tracking e interface só locais; logs com campos de lista fixa. **Exigiria infraestrutura real:** autenticação e autorização por perfil, criptografia em repouso e em trânsito, trilha de acesso humano, backup e resposta a incidentes.
+
+## Privacy by Design e by Default
+
+Padrões efetivos, sem configuração adicional de quem opera:
+
+| Padrão | Evidência |
+|---|---|
+| Nada de dados, modelos, banco de tracking, logs ou relatórios no Git | `.gitignore`; `tests/unit/test_governance_evidence.py::test_gitignore_protects_generated_and_personal_data` |
+| Tracking só em SQLite dentro do projeto; URI remota recusada | `tests/integration/test_tracking_cli.py::test_tracking_check_remote_uri_exit_2` |
+| Telemetria do MLflow e do Evidently desligada pelo pacote | `tests/unit/test_tracking.py::test_telemetry_disabled_by_package_outside_test_environment` |
+| Atributos demográficos fora do modelo | `tests/unit/test_train.py::test_excluded_features_do_not_change_scores` |
+| Lote inválido não chega ao modelo | `tests/integration/test_predict_cli.py::test_predict_invalid_batch_exit_3_leaves_output_untouched` |
+| Logs, tags e artefatos só agregados | `tests/integration/test_run_batch_cli.py::test_logs_tags_and_artifacts_have_no_ids_or_unlisted_fields` |
+| HTML do Evidently só em lotes ≥ 3.000 linhas | `tests/integration/test_run_batch_cli.py::test_evidently_html_attached_for_large_batch_without_ids` |
+| Indicadores de unicidade só agregados | `tests/integration/test_privacy_cli.py::test_report_and_output_expose_no_individual_values` |
+
+**Regra de células pequenas (nova, 4.2).** Saídas criadas a partir da Etapa 4 não publicam métricas de grupos com menos de 100 registros (aplicada na 4.3). **Lacuna registrada:** a EDA da Etapa 1 (`reports/eda/eda_summary.json` e tabelas de [dataset.md](dataset.md)) mantém mínimo, máximo e contagens de células pequenas; foi preservada para não alterar etapa fechada. Num cenário real, substituir extremos por quantis e suprimir células abaixo do limite.
+
+## Limitações (4.2)
+
+- As paráfrases legais são resumos de trabalho; o texto oficial prevalece.
+- Retenção, perfis e revisão humana são propostas para o cenário hipotético; nada disso é implementado no código.
+- O enquadramento da atividade acadêmica (art. 4º) não é decidido aqui.
+- Os controles testados protegem a execução local; não cobrem a máquina, o sistema de arquivos nem backups de quem opera.
