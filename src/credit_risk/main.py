@@ -9,9 +9,11 @@ from pathlib import Path
 import pandas as pd
 
 from credit_risk.data.eda import format_summary, run_eda
-from credit_risk.data.loader import RawSchemaError, read_batch_csv, read_raw_credit
+from credit_risk.data.loader import TARGET, RawSchemaError, read_batch_csv, read_raw_credit
 from credit_risk.data.prepare import MANIFEST_NAME, PARTITION_PATHS, prepare_datasets
 from credit_risk.data.split import DEFAULT_SEED
+from credit_risk.governance.causal import run_experiment
+from credit_risk.governance.causal import write_report as write_causal_report
 from credit_risk.governance.fairness import N_BOOTSTRAP, assess, write_outputs
 from credit_risk.governance.privacy import (
     PrivacyInputError,
@@ -58,6 +60,7 @@ from credit_risk.simulation.scenarios import (
     write_scenario,
 )
 from credit_risk.validation.contracts import (
+    INFERENCE,
     SCHEMAS,
     TRAINING,
     ContractViolationError,
@@ -452,6 +455,41 @@ def _cmd_fairness(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_causal(args: argparse.Namespace) -> int:
+    try:
+        df = read_batch_csv(args.input)
+    except CSV_READ_ERRORS as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    batch = df.drop(columns=[TARGET]) if TARGET in df.columns else df
+    try:
+        assert_valid(batch, INFERENCE)
+        metadata = read_model_metadata(args.model_dir)
+        pipeline = load_model(args.model_dir)
+        result = run_experiment(batch, lambda frame: predict_scores(pipeline, frame),
+                                float(metadata["threshold"]), n_bootstrap=args.bootstrap,
+                                seed=args.seed)  # fmt: skip
+    except ContractViolationError as exc:
+        print(f"Experimento bloqueado pelo contrato:\n{exc.report.summary()}", file=sys.stderr)
+        return EXIT_CONTRACT_VIOLATION
+    except ModelLoadError as exc:
+        print(f"Erro no modelo: {exc}", file=sys.stderr)
+        return EXIT_MODEL_ERROR
+    path = write_causal_report(result, args.output_dir, args.input, metadata["model_sha256"])
+    print(f"Intervenção nas entradas do modelo congelado ({args.input.name}, {result['rows']} "
+          f"linhas, limiar {metadata['threshold']}, IC 95% pareado com {args.bootstrap} "
+          f"reamostragens):")  # fmt: skip
+    for c in result["conditions"]:
+        print(f"  {c['condition']:20} δ={c['delta']:.2f} {','.join(c['columns'])[:28]:28} "
+              f"Δscore {c['mean_score_diff']:+.4f} [{c['mean_score_diff_ci_low']:+.4f}; "
+              f"{c['mean_score_diff_ci_high']:+.4f}]  Δpositivos {c['ppr_diff']:+.4f} "
+              f"[{c['ppr_diff_ci_low']:+.4f}; {c['ppr_diff_ci_high']:+.4f}]  "
+              f"0→1 {c['flips_to_positive']}  1→0 {c['flips_to_negative']}")  # fmt: skip
+    print("Efeito sobre a saída do modelo, não sobre a inadimplência real.")
+    print(f"Resultado salvo em {path}")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -737,6 +775,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fairness.add_argument("--seed", type=int, default=42, help="seed do bootstrap")
     fairness.set_defaults(func=_cmd_fairness)
+
+    causal = commands.add_parser(
+        "causal",
+        help="intervenção contrafactual em PAY_AMT* sobre o modelo congelado, só agregados "
+        "(exit 2 entrada, 3 contrato, 4 modelo)",
+    )
+    causal.add_argument(
+        "--input",
+        type=Path,
+        default=Path("data/production/production.csv"),
+        help="população do experimento",
+    )
+    causal.add_argument(
+        "--model-dir", type=Path, default=Path("artifacts/model"), help="modelo e metadados"
+    )
+    causal.add_argument(
+        "--output-dir", type=Path, default=Path("reports/governance"), help="destino"
+    )
+    causal.add_argument(
+        "--bootstrap", type=int, default=N_BOOTSTRAP, help="reamostragens do bootstrap pareado"
+    )
+    causal.add_argument("--seed", type=int, default=42, help="seed do bootstrap")
+    causal.set_defaults(func=_cmd_causal)
     return parser
 
 

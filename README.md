@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) implementada: tarefas 3.1 (tracking MLflow local), 3.2 (execução instrumentada por lote), 3.3 (métricas, alertas e artefatos), 3.4 (demonstração) e 3.5 (guia operacional e fechamento). R3 — Observabilidade e Logs implementado, aguardando revisão (verificação visual da interface pendente). Etapa 4 (governança e causalidade) em andamento: tarefas 4.1 (inventário e risco de identificação), 4.2 (privacidade, base legal hipotética, retenção e acesso) e 4.3 (disparidades por grupo) implementadas. Evidências consolidadas neste README e em `docs/`.
+> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) implementada: tarefas 3.1 (tracking MLflow local), 3.2 (execução instrumentada por lote), 3.3 (métricas, alertas e artefatos), 3.4 (demonstração) e 3.5 (guia operacional e fechamento). R3 — Observabilidade e Logs implementado, aguardando revisão (verificação visual da interface pendente). Etapa 4 (governança e causalidade) em andamento: tarefas 4.1 (inventário e risco de identificação), 4.2 (privacidade, base legal hipotética, retenção e acesso), 4.3 (disparidades por grupo) e 4.4 (análise causal) implementadas. Evidências consolidadas neste README e em `docs/`.
 
 ## Pré-requisitos
 
@@ -272,7 +272,13 @@ Mede, só com agregados, a unicidade dos registros para combinações de quase-i
 uv run --offline python -m credit_risk.main fairness
 ```
 
-`SEX` e `MARRIAGE` sem disparidade detectada (intervalos cruzam o zero); `EDUCATION`, usada pelo modelo, com a maior disparidade (positivos previstos 0,158 no ensino médio contra 0,075 na pós-graduação; FPR 0,076 contra 0,026); `AGE`, fora do modelo, ainda com diferença entre 21–29 e 30–39. Diferenças não provam discriminação nem sua ausência; mitigações documentadas, não aplicadas. Análise causal: PENDENTE (tarefa 4.4).
+`SEX` e `MARRIAGE` sem disparidade detectada (intervalos cruzam o zero); `EDUCATION`, usada pelo modelo, com a maior disparidade (positivos previstos 0,158 no ensino médio contra 0,075 na pós-graduação; FPR 0,076 contra 0,026); `AGE`, fora do modelo, ainda com diferença entre 21–29 e 30–39. Diferenças não provam discriminação nem sua ausência; mitigações documentadas, não aplicadas. Análise causal em [docs/causal-analysis.md](docs/causal-analysis.md): DAG hipotético, variáveis omitidas e um experimento contrafactual pareado **sobre o modelo congelado** (redução de 30% em `PAY_AMT*` nos mesmos registros do holdout, desenho pré-registrado, placebo e controle negativo):
+
+```bash
+uv run --offline python -m credit_risk.main causal
+```
+
+Placebo e controle negativo em `AGE` deram exatamente zero. Com δ = 0,30, o escore médio sobe 0,0047 [0,0045; 0,0048] e só 6 de 6.001 registros cruzam o limiar: o modelo é pouco sensível aos valores pagos quando os atrasos não mudam. Mede a resposta do modelo, não efeito causal sobre a inadimplência real.
 
 ## Vídeo STAR
 

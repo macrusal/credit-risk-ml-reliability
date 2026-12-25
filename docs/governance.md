@@ -1,6 +1,6 @@
 # Governança de dados
 
-Etapa 4. Este documento cresce a cada tarefa: inventário, propósito, minimização e risco de identificação (4.1), privacidade, base legal hipotética, retenção, acesso e Privacy by Design/Default (4.2) e disparidades por grupo (4.3). A análise causal (4.4) vem na próxima tarefa.
+Etapa 4. Este documento cresce a cada tarefa: inventário, propósito, minimização e risco de identificação (4.1), privacidade, base legal hipotética, retenção, acesso e Privacy by Design/Default (4.2) e disparidades por grupo (4.3). A análise causal (4.4) está em [causal-analysis.md](causal-analysis.md).
 
 ## Contexto (4.1)
 
