@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) em andamento: tarefas 3.1 (tracking MLflow local) e 3.2 (execução instrumentada por lote) implementadas. Evidências consolidadas neste README e em `docs/`.
+> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) em andamento: tarefas 3.1 (tracking MLflow local), 3.2 (execução instrumentada por lote) e 3.3 (métricas, alertas e artefatos) implementadas. Evidências consolidadas neste README e em `docs/`.
 
 ## Pré-requisitos
 
@@ -230,7 +230,9 @@ uv run --offline python -m credit_risk.main run-batch --scenario control        
 uv run --offline python -m credit_risk.main run-batch --input data/production/invalid.csv # exit 3
 ```
 
-Cada etapa registra duração, volume e status; na falha, a execução fica `FAILED` com a etapa e a classe do erro, e as etapas seguintes ficam sem métricas. Exit 2 entrada, 3 contrato, 4 modelo, 5 tracking incompleto. Detalhes, testes de bloqueio e limitações em [docs/observability.md](docs/observability.md). Métricas de drift e desempenho no MLflow, alertas e artefatos: PENDENTES (tarefas 3.3 a 3.5).
+Cada etapa registra duração, volume e status; na falha, a execução fica `FAILED` com a etapa e a classe do erro, e as etapas seguintes ficam sem métricas. Exit 2 entrada, 3 contrato, 4 modelo, 5 tracking incompleto.
+
+Cada execução também registra alertas INFO/WARNING/CRITICAL (critérios congelados da Etapa 2), indicadores de drift por feature, métricas de desempenho só quando calculáveis, saúde operacional local (backend, armazenamento, disco, CPU, memória) e artefatos (resumo, alertas, validação, drift, Evidently HTML/JSON, log da execução). Os alertas não mudam o código de saída. Resultados reais (seed 42): M1 sem alertas; M2 INFO (13 KS sem magnitude); M3 WARNING (drift em `LIMIT_BAL` e `PAY_AMT1`); M4 WARNING (queda de ROC-AUC com rótulos sintéticos); lote inválido CRITICAL (exit 3). Matriz, métricas, artefatos, privacidade e limitações em [docs/observability.md](docs/observability.md#métricas-alertas-e-artefatos-tarefa-33). Demonstração e guia operacional: PENDENTES (tarefas 3.4 e 3.5).
 
 ## Governança (LGPD) e causalidade
 

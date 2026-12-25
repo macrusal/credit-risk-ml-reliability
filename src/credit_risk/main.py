@@ -19,6 +19,8 @@ from credit_risk.modeling.train import (
     save_model,
     train_baseline,
 )
+from credit_risk.monitoring.alerts import max_severity
+from credit_risk.monitoring.alerts import summarize as alert_counts
 from credit_risk.monitoring.evidently_report import report_scenarios
 from credit_risk.monitoring.observability import (
     EXIT_TRACKING,
@@ -295,7 +297,13 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
         print(f"Tracking recusado: {exc}", file=sys.stderr)
         return EXIT_INPUT_ERROR
     log_file = args.log_file or PROJECT_ROOT / "logs" / "pipeline.jsonl"
-    outcome = run_batch(input_path, args.reference, args.model_dir, config, log_file, args.manifest)
+    try:
+        outcome = run_batch(
+            input_path, args.reference, args.model_dir, config, log_file, args.manifest
+        )
+    except TrackingConfigError as exc:  # destino de artefatos de experimento existente
+        print(f"Tracking recusado: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
     for name, record in outcome.stages.items():
         duration = "" if record.duration_seconds is None else f" {record.duration_seconds:.3f}s"
         detail = (
@@ -306,6 +314,13 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
         print(f"  {name}: {record.status}{duration}{detail}")
     stage = f", etapa {outcome.failure_stage}" if outcome.failure_stage else ""
     print(f"Lote {outcome.batch_id}: {outcome.pipeline_status}{stage}; run {outcome.run_id}")
+    counts = alert_counts(outcome.alerts)
+    print(
+        f"Alertas: máx {max_severity(outcome.alerts)} "
+        f"(CRITICAL {counts['alerts_critical']:.0f}, WARNING {counts['alerts_warning']:.0f}, "
+        f"INFO {counts['alerts_info']:.0f}); observabilidade {outcome.observability_status}; "
+        f"{len(outcome.artifacts)} artefatos"
+    )
     if outcome.pipeline_status == PIPELINE_REJECTED:
         print("Inferência bloqueada pelo contrato (relatório agregado no log).", file=sys.stderr)
     if outcome.tracking_status == TRACKING_FAILED:

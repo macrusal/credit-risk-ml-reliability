@@ -1,6 +1,6 @@
 # Observabilidade
 
-Etapa 3. Este documento cresce a cada tarefa: configuração do tracking (3.1) e instrumentação do pipeline por lote (3.2). Resultados de drift e desempenho como métricas, alertas e artefatos ainda não existem (3.3).
+Etapa 3. Este documento cresce a cada tarefa: configuração do tracking (3.1), instrumentação do pipeline por lote (3.2) e métricas de resultado, alertas, saúde operacional e artefatos (3.3).
 
 ## Tracking MLflow local (tarefa 3.1)
 
@@ -98,7 +98,7 @@ Mais `total_duration_seconds` (relógio da execução inteira). As durações s�
 
 `rows_rejected` conta linhas do lote rejeitado: o contrato rejeita o lote inteiro, então vale `rows_in` quando há violação e 0 quando não há. `violation_count` conta ocorrências (células) por regra.
 
-Nesta tarefa as etapas `drift` e `performance` rodam e são instrumentadas, mas os valores que produzem (features com drift, PSI, ROC-AUC) **ainda não são registrados** como métricas; isso é a tarefa 3.3.
+Na 3.2 as etapas `drift` e `performance` eram só instrumentadas; desde a 3.3 os valores que produzem também são métricas (ver abaixo).
 
 ### Correlação
 
@@ -144,4 +144,88 @@ Métricas da execução: `rows_in` 200, `columns_in` 26, `rows_validated` 200, `
 
 - Num lote válido o contrato roda duas vezes: na etapa `validation` e de novo dentro de `run_inference`, que mantém a garantia de validar antes de carregar o modelo. Por isso a linha `contrato=inference status=valido` aparece duas vezes no JSONL (etapas `validation` e `inference`); a terceira linha de contrato, `contrato=training`, é a validação da referência na etapa `drift`.
 - O JSONL cresce sem rotação; apagar `logs/` é seguro.
-- Resultados de drift e desempenho, alertas, artefatos anexados e verificações de saúde ficam para a 3.3.
+
+## Métricas, alertas e artefatos (tarefa 3.3)
+
+O `run-batch` ganha uma sexta etapa, `report`, que grava os artefatos e tem a duração medida como as demais. Ela roda **também depois de uma falha**, anexando só o que as etapas executadas produziram; se o tracking já falhou, fica `skipped` ("tracking indisponível"). Os alertas **não mudam o código de saída**: um lote com drift ou degradação termina com exit 0; os códigos de falha técnica (2, 3, 4) e a precedência do 5 continuam os da 3.2.
+
+### Matriz de severidade
+
+Critérios estatísticos congelados na Etapa 2, sem recalibração. Código: `src/credit_risk/monitoring/alerts.py`.
+
+| Sinal (`signal`) | Severidade | Critério | Ação recomendada |
+|---|---|---|---|
+| `contract_violation` | CRITICAL | qualquer regra rígida do contrato violada (lote rejeitado) | corrigir a origem do lote; ver `validation_report.json` |
+| `pipeline_failure` | CRITICAL | etapa `failed` por erro técnico (entrada, modelo, inesperado) | ver `failure_stage` e `error_class`; reexecutar |
+| `data_drift` | CRITICAL | drift pela regra da 2.4 (KS+Holm e PSI ≥ 0,10) com PSI ≥ 0,25 | investigar a feature; avaliar retreino |
+| `data_drift` | WARNING | drift pela regra da 2.4 com 0,10 ≤ PSI < 0,25 | acompanhar nos próximos lotes |
+| `ks_without_magnitude` | INFO | KS rejeitado após Holm, mas PSI < 0,10 | nenhuma; diferença estatística sem magnitude |
+| `roc_auc_drop` | WARNING | ROC-AUC ≤ avaliação − 0,05 (0,7587 − 0,05); **sem nível CRITICAL**, por não haver limiar congelado | confirmar com rótulos reais; ver `label_source` |
+| `labels_unavailable` | INFO | lote sem rótulos | aguardar rótulos; desempenho não é estimado |
+| `metrics_not_computable` | INFO | métrica indefinida neste lote (por exemplo, ROC-AUC com uma só classe) | nenhuma; valor não é registrado |
+| `low_disk` | WARNING | espaço livre < 1 GB (**decisão operacional nova da 3.3**, não vem da Etapa 2) | liberar espaço |
+| `artifacts_not_writable` | CRITICAL | `mlruns/artifacts/` não aceita gravação | corrigir permissões |
+| `backend_unavailable` | CRITICAL | o SQLite do tracking não respondeu (só no JSONL) | verificar `mlruns/mlflow.db` |
+
+PSI ≥ 0,10 sem rejeição do KS não é drift pela regra combinada e não gera alerta. Alertas de desempenho levam `label_source`; com rótulos sintéticos (M4) não são desempenho real. Cada alerta também vira uma linha `event=alert` no JSONL.
+
+### Métricas no MLflow
+
+| Grupo | Métricas | Unidade e observações |
+|---|---|---|
+| Alertas | `alerts_info`, `alerts_warning`, `alerts_critical`, `alert_max_level` (0 nenhum, 1 INFO, 2 WARNING, 3 CRITICAL); tag `alert_max_severity` | contagens |
+| Inferência | `predicted_default_rate`, `mean_score` | fração e score médio do lote (agregados) |
+| Drift | `features_with_drift`, `features_ks_reject`, `max_psi`, `psi_<feature>` e `drift_<feature>` (0/1) para as 20 features | PSI adimensional; mesma tabela da 2.4 |
+| Desempenho (só com rótulos) | `roc_auc`, `average_precision`, `precision`, `recall`, `f1`, `default_rate`, `delta_roc_auc`, `roc_auc_drop_indicator` | `delta_roc_auc` contra a avaliação; tag `performance_status` (`available`, `partial`, `unavailable`) e `performance_unavailable` com os nomes omitidos |
+| Saúde | `health_backend_latency_seconds`, `health_artifacts_writable` (0/1), `health_disk_free_gb` | segundos de uma consulta mínima ao SQLite; GB decimais (10⁹ bytes) livres no disco do projeto |
+| Recursos | `cpu_seconds`, `max_rss_mb`, `total_duration_seconds`, `<etapa>_duration_seconds` | ver limitações abaixo |
+
+**Métricas indefinidas não são registradas.** ROC-AUC e AP exigem as duas classes; precisão exige ao menos uma previsão positiva; recall, ao menos um positivo observado; F1, `2·TP + FP + FN > 0`. Nesses casos a função de métricas da Etapa 1 devolve `None` ou 0 por convenção; o tracking omite o valor, registra o nome em `performance_unavailable` e emite `metrics_not_computable`. Um zero definido (por exemplo, recall 0 com positivos presentes) é registrado normalmente.
+
+### Artefatos por execução
+
+| Artefato | Conteúdo | Quando |
+|---|---|---|
+| `run_summary.json` | etapas (exceto `report`), status, durações, contagens, `batch_id`, `run_id` | sempre que há tracking |
+| `alerts.json` | contadores, severidade máxima e lista de alertas (sinal, critério, valor, limiar, feature) | sempre que há tracking |
+| `logs/pipeline.jsonl` | linhas do JSONL desta execução (`run_id`), até a etapa `report` | sempre que há tracking |
+| `manifest.json` | manifesto do lote | se o manifesto foi lido |
+| `validation_report.json` | relatório agregado do contrato (regra, coluna, contagem) | se a validação rodou |
+| `drift/drift_stats.csv` | tabela de drift da 2.4 | se `drift` rodou |
+| `evidently/snapshot.json` | snapshot Evidently (valores e limites por feature) | se `drift` rodou |
+| `evidently/report.html` | HTML Evidently (tag `evidently_html=logged`) | se `drift` rodou **e** o lote tem ≥ 3.000 linhas |
+| `performance/metrics.json` | métricas calculadas, métricas omitidas, `label_source` e nota de rótulos sintéticos | se `performance` rodou |
+
+### `observability_status`
+
+A tag `observability_status=complete` é gravada **por último**, depois de métricas, tags, artefatos e do encerramento da execução terem sido persistidos sem erro. Qualquer falha do MLflow antes disso interrompe as chamadas, e a tag não existe; o JSONL registra `observability_status=partial` no evento `run_finished`. Se o backend não responde no início, nenhuma execução é criada (nada é presumido no MLflow), o alerta `backend_unavailable` fica só no JSONL e o `pipeline_status` continua descrevendo o pipeline: falha de tracking não é degradação do modelo.
+
+### Privacidade dos artefatos
+
+- JSONL, tags, `run_summary.json`, `alerts.json`, manifestos, relatórios de validação, tabelas de drift e métricas só têm contagens, estatísticas agregadas, nomes de regras e de colunas e hashes de arquivos. Mensagens de exceção não são gravadas, só a classe.
+- **HTML do Evidently.** Além de histogramas, o HTML do Evidently 0.7.23 traz, para cada feature numérica, **média e desvio por 150 faixas de índice do lote** (`OPTIMAL_POINTS = 150` em `evidently/legacy/utils/visualizations.py`). Num lote de 3.000 linhas cada faixa agrega 20 registros; num lote com 150 linhas ou menos, a "média" de uma faixa seria o valor de um único registro. Por isso o HTML só é gerado com **pelo menos 20 registros por faixa (lote ≥ 3.000 linhas)**; abaixo disso fica `evidently_html=skipped`, com o motivo na etapa `report`, e só o snapshot JSON é anexado (sua maior lista tem 21 elementos: não há valores por registro). Os 4 cenários oficiais têm 3.000 linhas e anexam o HTML.
+- Testes: IDs de 7 dígitos não aparecem como número completo em nenhum artefato, tag ou linha do JSONL (o detector compara números inteiros, não trechos de decimais longos, e é testado nos dois sentidos); a mensagem de um erro inesperado não aparece em lugar nenhum; o HTML de um lote sintético de 3.000 linhas não contém IDs.
+
+### Resultados reais (seed 42, 2026-12-25)
+
+| Lote | MLflow | Alerta máx. | CRITICAL / WARNING / INFO | Features com drift | `max_psi` | ROC-AUC (Δ) | Artefatos |
+|---|---|---|---|---:|---:|---|---:|
+| M1 controle | FINISHED | nenhum | 0 / 0 / 0 | 0 | 0,0102 | 0,7610 (+0,0023) | 9 |
+| M2 leve | FINISHED | INFO | 0 / 0 / 13 | 0 | 0,0247 | 0,7714 (+0,0127) | 9 |
+| M3 forte | FINISHED | WARNING | 0 / 2 / 11 | 2 (`LIMIT_BAL`, `PAY_AMT1`) | 0,1415 | 0,7694 (+0,0107) | 9 |
+| M4 concept drift (rótulos sintéticos) | FINISHED | WARNING | 0 / 1 / 0 (`roc_auc_drop`) | 0 | 0,0102 | 0,7027 (−0,0560) | 9 |
+| Lote inválido | FAILED | CRITICAL | 1 / 0 / 0 (`contract_violation`) | — | — | — | 5 |
+
+Os quatro cenários têm 80 métricas e `observability_status=complete`; o inválido tem 20 métricas (nenhuma de inferência, drift ou desempenho) e os artefatos `run_summary.json`, `alerts.json`, `manifest.json`, `validation_report.json` e `logs/pipeline.jsonl`. O M4 aciona o WARNING com a seed 42, mas a 2.6 mostrou que o indicador dispara em só 5 de 20 seeds. Esses resultados estão fixados no teste com dados reais.
+
+### Limitações (3.3)
+
+- **Durações** (`*_duration_seconds`, `total_duration_seconds`): segundos de relógio (`time.perf_counter`) nesta máquina; variam entre execuções e não indicam latência de produção.
+- **`cpu_seconds`**: tempo de CPU do processo (usuário + sistema, `time.process_time`) **desde o início do processo**, incluindo imports, e somado entre os núcleos usados pelas bibliotecas numéricas; por isso pode passar da duração (≈ 8 s de CPU para ≈ 2,8 s de execução nos cenários reais).
+- **`max_rss_mb`**: pico de memória residente do processo inteiro em MiB (`ru_maxrss`, bytes no macOS e KiB no Linux, normalizados); inclui bibliotecas carregadas e não é a memória só do lote.
+- **`health_disk_free_gb`**: GB decimais livres no volume do projeto no momento da verificação.
+- **`health_backend_latency_seconds`**: uma consulta ao SQLite local; não mede um servidor.
+- O limiar de 1 GB é uma decisão operacional nova, não calibrada.
+- O HTML do Evidently fica fora de lotes menores que 3.000 linhas; o mínimo de 20 registros por faixa é uma proteção conservadora, não uma garantia formal de anonimização. Revise qualquer HTML antes de compartilhá-lo.
+- O `logs/pipeline.jsonl` anexado termina na etapa `report`: o evento `run_finished` só existe no JSONL local.
+- A etapa `report` roda o Evidently de novo sobre o lote (≈ 1,5 s nos cenários reais).

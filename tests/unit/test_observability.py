@@ -2,6 +2,7 @@ import json
 import logging
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from credit_risk.monitoring.observability import (
@@ -14,6 +15,8 @@ from credit_risk.monitoring.observability import (
     _set_context,
     batch_identity,
     default_manifest,
+    drift_metrics,
+    performance_metrics,
 )
 
 
@@ -109,3 +112,50 @@ def test_skipped_stage_has_reason_and_no_metrics(jsonl) -> None:
     pipeline.skip("performance", "sem rótulos")
     assert pipeline.stages["performance"].reason == "sem rótulos"
     assert tracker.calls == [({}, {"stage_performance_status": "skipped"})]
+
+
+def _computed(tp: int, fp: int, fn: int, roc_auc: float | None) -> dict:
+    return {
+        "roc_auc": roc_auc, "average_precision": roc_auc, "precision": 0.0, "recall": 0.0,
+        "f1": 0.0, "observed_default_rate": 0.2,
+        "confusion_matrix": {"tp": tp, "fp": fp, "fn": fn, "tn": 10},
+    }  # fmt: skip
+
+
+def test_performance_metrics_drop_undefined_values() -> None:
+    values, unavailable = performance_metrics(_computed(0, 0, 0, None), {"roc_auc": 0.75})
+    assert set(values) == {"default_rate"}
+    assert set(unavailable) == {"roc_auc", "average_precision", "precision", "recall", "f1",
+                                "delta_roc_auc", "roc_auc_drop_indicator"}  # fmt: skip
+
+
+def test_performance_metrics_keep_defined_zero_and_delta() -> None:
+    values, unavailable = performance_metrics(_computed(0, 3, 2, 0.70), {"roc_auc": 0.7587})
+    assert values["precision"] == values["recall"] == values["f1"] == 0.0  # definidas: zero real
+    assert (values["delta_roc_auc"], values["roc_auc_drop_indicator"]) == (-0.0587, 1.0)
+    assert unavailable == []
+
+
+def test_drift_metrics_per_feature() -> None:
+    table = pd.DataFrame(
+        [
+            {
+                "feature": "LIMIT_BAL",
+                "type": "numérica",
+                "psi": 0.3,
+                "drift": True,
+                "ks_reject": True,
+            },
+            {
+                "feature": "PAY_0",
+                "type": "categórica",
+                "psi": 0.01,
+                "drift": False,
+                "ks_reject": None,
+            },
+        ]
+    )
+    assert drift_metrics(table) == {
+        "features_with_drift": 1.0, "features_ks_reject": 1.0, "max_psi": 0.3,
+        "psi_LIMIT_BAL": 0.3, "drift_LIMIT_BAL": 1.0, "psi_PAY_0": 0.01, "drift_PAY_0": 0.0,
+    }  # fmt: skip
