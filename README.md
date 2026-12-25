@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapas 0 (fundação) e 1 (baseline e contratos) implementadas; CI Quality Gate ativo. Etapa 2 (drift) em andamento: tarefas 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Evidências consolidadas neste README e em `docs/`.
+> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) implementada: tarefas 3.1 (tracking MLflow local), 3.2 (execução instrumentada por lote), 3.3 (métricas, alertas e artefatos), 3.4 (demonstração) e 3.5 (guia operacional e fechamento). R3 — Observabilidade e Logs implementado, aguardando revisão (verificação visual da interface pendente). Evidências consolidadas neste README e em `docs/`.
 
 ## Pré-requisitos
 
@@ -60,6 +60,22 @@ Executado do zero em diretório isolado em 2026-12-22, a partir do dataset bruto
 | 6 | `sensitivity --seeds 20` | 0 | M1 0/20 falsos alarmes; M3 20/20 detecções; M4 queda pareada em 20/20 |
 
 Exit codes da CLI: 0 sucesso, 2 erro de entrada, 3 violação de contrato, 4 erro de integridade/metadados/carga do modelo.
+
+## Fluxo completo (Etapa 3)
+
+Executado do zero em 2026-12-25 numa cópia isolada do projeto (`build/e2e-etapa3/`, ambiente próprio criado offline do `uv.lock`, tracking em `mlruns/` da própria cópia), a partir do dataset bruto: modelo, lotes M1–M4 e lote inválido idênticos byte a byte aos do repositório, e a tabela do `demo` igual à da 3.4 em todos os 90 campos comparados (exceto `run_id`).
+
+| # | Comando (`uv run --offline python -m credit_risk.main …`) | Exit | Resultado |
+|---|---|---:|---|
+| 1 | `prepare --input "data/raw/default of credit card clients.xls" --seed 42` | 0 | partições e manifesto |
+| 2 | `train --data-dir data --output-dir artifacts/model --seed 42` | 0 | baseline congelado |
+| 3 | `simulate --scenario all --seed 42` | 0 | lotes M1–M4 |
+| 4 | `make-invalid --input data/production/production.csv --output data/production/invalid.csv --seed 42` | 0 | lote inválido |
+| 5 | `tracking-check` | 0 | execução de verificação `FINISHED` |
+| 6 | `run-batch --scenario control` | 0 | M1 `FINISHED`, sem alertas, `observability_status=complete` |
+| 7 | `demo` | 0 | M1 NONE, M2 INFO, M3 WARNING (`LIMIT_BAL`, `PAY_AMT1`), M4 WARNING (−0,0560, sintético), inválido `FAILED` CRITICAL com exit 3; todos conferem |
+
+Exit codes adicionais: 5 no `run-batch` (pipeline concluído, tracking incompleto) e 1 no `demo` (algum lote diverge do esperado).
 
 ## Integração contínua (Quality Gate)
 
@@ -207,7 +223,40 @@ uv run --offline python -m credit_risk.main sensitivity --seeds 20
 
 Os quatro cenários regenerados em memória com as seeds 1 a 20, com todos os parâmetros congelados. M1: nenhuma feature com drift em 20 seeds. M2: nenhuma detecção. M3: `LIMIT_BAL` e `PAY_AMT1` detectadas em 20 de 20, sem outras features. M4: nenhum drift em X; o ROC-AUC fica abaixo do M1 da mesma seed em todas as 20 (queda mediana de 0,051), mas o indicador fixo de 0,05 contra a avaliação só dispara em 5 de 20: **o resultado da seed 42 é mais favorável do que o típico**. Saídas em `reports/drift/sensitivity/`; detalhes e limitações consolidadas em [docs/drift.md](docs/drift.md#sensibilidade-à-seed-tarefa-26).
 
-Observabilidade com MLflow (etapa 3): PENDENTE.
+## Observabilidade com MLflow (Etapa 3)
+
+Tracking **somente local**: SQLite em `mlruns/mlflow.db`, artefatos em `mlruns/artifacts/` (não versionados), telemetria do MLflow e do Evidently desligada pelo pacote. URIs fora do projeto, inclusive em `MLFLOW_TRACKING_URI`, são recusados com exit 2.
+
+```bash
+uv run --offline python -m credit_risk.main tracking-check
+```
+
+Grava e relê uma execução de verificação (tag `kind=smoke`, parâmetro, métrica e artefato JSON). Interface web só em loopback:
+
+```bash
+MLFLOW_DISABLE_TELEMETRY=true DO_NOT_TRACK=1 uv run --offline mlflow ui \
+  --backend-store-uri sqlite:///mlruns/mlflow.db --default-artifact-root ./mlruns/artifacts \
+  --host 127.0.0.1 --port 5000
+```
+
+Execução instrumentada de um lote (ingestão, validação, inferência, drift e desempenho), com uma execução no MLflow por lote e log JSONL em `logs/pipeline.jsonl`, correlacionados por `batch_id` e `run_id`:
+
+```bash
+uv run --offline python -m credit_risk.main run-batch --scenario control                # exit 0
+uv run --offline python -m credit_risk.main run-batch --input data/production/invalid.csv # exit 3
+```
+
+Cada etapa registra duração, volume e status; na falha, a execução fica `FAILED` com a etapa e a classe do erro, e as etapas seguintes ficam sem métricas. Exit 2 entrada, 3 contrato, 4 modelo, 5 tracking incompleto.
+
+Cada execução também registra alertas INFO/WARNING/CRITICAL (critérios congelados da Etapa 2), indicadores de drift por feature, métricas de desempenho só quando calculáveis, saúde operacional local (backend, armazenamento, disco, CPU, memória) e artefatos (resumo, alertas, validação, drift, Evidently HTML/JSON, log da execução). Os alertas não mudam o código de saída. Resultados reais (seed 42): M1 sem alertas; M2 INFO (13 KS sem magnitude); M3 WARNING (drift em `LIMIT_BAL` e `PAY_AMT1`); M4 WARNING (queda de ROC-AUC com rótulos sintéticos); lote inválido CRITICAL (exit 3). Matriz, métricas, artefatos, privacidade e limitações em [docs/observability.md](docs/observability.md#métricas-alertas-e-artefatos-tarefa-33). Demonstração com os lotes normal (M1), de baixa intensidade (M2), com data drift (M3), com concept drift (M4) e inválido, agrupados pela tag `demo_id` e com resumo lido do backend (exit 0 se cada lote tem o resultado técnico esperado):
+
+```bash
+uv run --offline python -m credit_risk.main demo
+```
+
+Roteiro de verificação visual na interface e resultado real em [docs/observability.md](docs/observability.md#demonstração-tarefa-34). Catálogo de todas as métricas e tags (unidade, significado, limiar e ação) e limitações consolidadas no mesmo documento.
+
+**Guia operacional:** [docs/operations.md](docs/operations.md), com preparação, execução, interface, filtros para comparar execuções, ação por código de saída e por alerta, saúde local, limpeza e Quality Gate local. O teste `tests/unit/test_docs_commands.py` confere que todo comando `credit_risk.main` documentado no README, em `docs/observability.md` e em `docs/operations.md` é aceito pela CLI.
 
 ## Governança (LGPD) e causalidade
 

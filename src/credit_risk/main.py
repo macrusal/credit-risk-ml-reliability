@@ -19,9 +19,25 @@ from credit_risk.modeling.train import (
     save_model,
     train_baseline,
 )
+from credit_risk.monitoring.alerts import max_severity
+from credit_risk.monitoring.alerts import summarize as alert_counts
+from credit_risk.monitoring.demo import run_demo
 from credit_risk.monitoring.evidently_report import report_scenarios
+from credit_risk.monitoring.observability import (
+    EXIT_TRACKING,
+    PIPELINE_REJECTED,
+    TRACKING_FAILED,
+    run_batch,
+)
 from credit_risk.monitoring.scenario_report import MonitoringInputError, monitor_scenarios
 from credit_risk.monitoring.sensitivity import DEFAULT_SEEDS, sensitivity_analysis
+from credit_risk.monitoring.tracking import (
+    PROJECT_ROOT,
+    TrackingConfigError,
+    resolve_tracking,
+    smoke_artifacts,
+    smoke_run,
+)
 from credit_risk.simulation.invalid_batch import manifest_path, write_invalid_batch
 from credit_risk.simulation.scenarios import (
     DEFAULT_ROWS,
@@ -259,6 +275,101 @@ def _cmd_sensitivity(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_tracking_check(args: argparse.Namespace) -> int:
+    try:
+        config = resolve_tracking()
+        run = smoke_run(config)
+    except TrackingConfigError as exc:
+        print(f"Tracking recusado: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    print(f"Tracking local: {config.tracking_uri}")
+    print(f"Artefatos: {config.artifacts}")
+    print(f"Experimento {run.info.experiment_id}, run {run.info.run_id}: {run.info.status}")
+    print(f"tags kind={run.data.tags.get('kind')}; params {run.data.params}; ", end="")
+    print(f"métricas {run.data.metrics}; artefatos {smoke_artifacts(config, run)}")
+    return EXIT_OK
+
+
+def _cmd_run_batch(args: argparse.Namespace) -> int:
+    input_path = args.input or scenario_paths(args.simulation_dir, args.scenario)[0]
+    try:
+        config = resolve_tracking()
+    except TrackingConfigError as exc:
+        print(f"Tracking recusado: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    log_file = args.log_file or PROJECT_ROOT / "logs" / "pipeline.jsonl"
+    try:
+        outcome = run_batch(
+            input_path, args.reference, args.model_dir, config, log_file, args.manifest
+        )
+    except TrackingConfigError as exc:  # destino de artefatos de experimento existente
+        print(f"Tracking recusado: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    for name, record in outcome.stages.items():
+        duration = "" if record.duration_seconds is None else f" {record.duration_seconds:.3f}s"
+        detail = (
+            f" ({record.error_class or record.reason})"
+            if record.error_class or record.reason
+            else ""
+        )
+        print(f"  {name}: {record.status}{duration}{detail}")
+    stage = f", etapa {outcome.failure_stage}" if outcome.failure_stage else ""
+    print(f"Lote {outcome.batch_id}: {outcome.pipeline_status}{stage}; run {outcome.run_id}")
+    counts = alert_counts(outcome.alerts)
+    print(
+        f"Alertas: máx {max_severity(outcome.alerts)} "
+        f"(CRITICAL {counts['alerts_critical']:.0f}, WARNING {counts['alerts_warning']:.0f}, "
+        f"INFO {counts['alerts_info']:.0f}); observabilidade {outcome.observability_status}; "
+        f"{len(outcome.artifacts)} artefatos"
+    )
+    if outcome.pipeline_status == PIPELINE_REJECTED:
+        print("Inferência bloqueada pelo contrato (relatório agregado no log).", file=sys.stderr)
+    if outcome.tracking_status == TRACKING_FAILED:
+        print(
+            "Atenção: execução sem tracking completo no MLflow; ver o log JSONL.", file=sys.stderr
+        )
+    print(f"Log JSONL: {log_file}")
+    return outcome.exit_code
+
+
+def _cmd_demo(args: argparse.Namespace) -> int:
+    try:
+        config = resolve_tracking()
+        demo_id, rows = run_demo(
+            args.simulation_dir, args.invalid, args.reference, args.model_dir, config,
+            args.log_file or PROJECT_ROOT / "logs" / "pipeline.jsonl", args.output_dir,
+        )  # fmt: skip
+    except TrackingConfigError as exc:
+        print(f"Tracking recusado: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    except MonitoringInputError as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    print(f"\nDemonstração {demo_id} (filtro no MLflow UI: tags.demo_id = '{demo_id}')")
+    header = f"{'papel':18} {'lote':18} {'MLflow':8} {'exit':>4} {'alerta máx.':11} C/W/I  "
+    print(header + f"{'drift':22} {'ROC-AUC (Δ)':18} {'observ.':8} confere")
+    for row in rows:
+        counts = "/".join(
+            "—" if row[k] is None else f"{row[k]:.0f}"
+            for k in ("alerts_critical", "alerts_warning", "alerts_info")
+        )
+        roc = (
+            "—" if row["roc_auc"] is None else f"{row['roc_auc']:.4f} ({row['delta_roc_auc']:+.4f})"
+        )
+        print(
+            f"{row['role']:18} {row['batch_name'] or '—':18} {row['mlflow_status'] or '—':8} "
+            f"{row['exit_code']:>4} {row['alert_max_severity'] or '—':11} {counts:6} "
+            f"{row['drift_features'] or '—':22} {roc:18} {row['observability_status'] or '—':8} "
+            f"{'sim' if row['matches_expected'] else 'NÃO'}"
+        )
+    print(f"Resumo lido do backend em {args.output_dir}/")
+    diverged = [row["role"] for row in rows if not row["matches_expected"]]
+    if diverged:
+        print(f"Resultado técnico divergente do esperado: {', '.join(diverged)}", file=sys.stderr)
+        return 1
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -441,6 +552,71 @@ def build_parser() -> argparse.ArgumentParser:
         help="destino dos resultados",
     )
     sensitivity.set_defaults(func=_cmd_sensitivity)
+
+    tracking_check = commands.add_parser(
+        "tracking-check",
+        help="verifica o tracking MLflow local (SQLite em mlruns/; exit 2 se destino não local)",
+    )
+    tracking_check.set_defaults(func=_cmd_tracking_check)
+
+    run_batch_cmd = commands.add_parser(
+        "run-batch",
+        help="processa um lote com etapas instrumentadas no MLflow local e em JSONL "
+        f"(exit 2 entrada, 3 contrato, 4 modelo, {EXIT_TRACKING} tracking incompleto)",
+    )
+    source = run_batch_cmd.add_mutually_exclusive_group(required=True)
+    source.add_argument("--scenario", choices=sorted(SCENARIOS), help="lote simulado")
+    source.add_argument("--input", type=Path, help="CSV do lote")
+    run_batch_cmd.add_argument(
+        "--manifest", type=Path, default=None, help="manifesto (padrão: <lote>_manifest.json)"
+    )
+    run_batch_cmd.add_argument(
+        "--simulation-dir", type=Path, default=Path("data/simulation"), help="lotes simulados"
+    )
+    run_batch_cmd.add_argument(
+        "--reference",
+        type=Path,
+        default=Path("data") / PARTITION_PATHS["train"],
+        help="referência de drift (treino)",
+    )
+    run_batch_cmd.add_argument(
+        "--model-dir", type=Path, default=Path("artifacts/model"), help="modelo e metadados"
+    )
+    run_batch_cmd.add_argument(
+        "--log-file", type=Path, default=None, help="log JSONL (padrão: logs/pipeline.jsonl)"
+    )
+    run_batch_cmd.set_defaults(func=_cmd_run_batch)
+
+    demo = commands.add_parser(
+        "demo",
+        help="demonstração: M1–M4 e lote inválido no MLflow local com o mesmo demo_id "
+        "(exit 0 se cada lote tem o resultado técnico esperado, 1 se diverge, 2 entrada)",
+    )
+    demo.add_argument(
+        "--simulation-dir", type=Path, default=Path("data/simulation"), help="lotes simulados"
+    )
+    demo.add_argument(
+        "--invalid", type=Path, default=Path("data/production/invalid.csv"), help="lote inválido"
+    )
+    demo.add_argument(
+        "--reference",
+        type=Path,
+        default=Path("data") / PARTITION_PATHS["train"],
+        help="referência de drift (treino)",
+    )
+    demo.add_argument(
+        "--model-dir", type=Path, default=Path("artifacts/model"), help="modelo e metadados"
+    )
+    demo.add_argument(
+        "--log-file", type=Path, default=None, help="log JSONL (padrão: logs/pipeline.jsonl)"
+    )
+    demo.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("reports/observability"),
+        help="destino do resumo da demonstração",
+    )
+    demo.set_defaults(func=_cmd_demo)
     return parser
 
 
