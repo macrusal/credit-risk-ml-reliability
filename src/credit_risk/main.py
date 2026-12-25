@@ -20,9 +20,16 @@ from credit_risk.modeling.train import (
     train_baseline,
 )
 from credit_risk.monitoring.evidently_report import report_scenarios
+from credit_risk.monitoring.observability import (
+    EXIT_TRACKING,
+    PIPELINE_REJECTED,
+    TRACKING_FAILED,
+    run_batch,
+)
 from credit_risk.monitoring.scenario_report import MonitoringInputError, monitor_scenarios
 from credit_risk.monitoring.sensitivity import DEFAULT_SEEDS, sensitivity_analysis
 from credit_risk.monitoring.tracking import (
+    PROJECT_ROOT,
     TrackingConfigError,
     resolve_tracking,
     smoke_artifacts,
@@ -280,6 +287,35 @@ def _cmd_tracking_check(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_run_batch(args: argparse.Namespace) -> int:
+    input_path = args.input or scenario_paths(args.simulation_dir, args.scenario)[0]
+    try:
+        config = resolve_tracking()
+    except TrackingConfigError as exc:
+        print(f"Tracking recusado: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    log_file = args.log_file or PROJECT_ROOT / "logs" / "pipeline.jsonl"
+    outcome = run_batch(input_path, args.reference, args.model_dir, config, log_file, args.manifest)
+    for name, record in outcome.stages.items():
+        duration = "" if record.duration_seconds is None else f" {record.duration_seconds:.3f}s"
+        detail = (
+            f" ({record.error_class or record.reason})"
+            if record.error_class or record.reason
+            else ""
+        )
+        print(f"  {name}: {record.status}{duration}{detail}")
+    stage = f", etapa {outcome.failure_stage}" if outcome.failure_stage else ""
+    print(f"Lote {outcome.batch_id}: {outcome.pipeline_status}{stage}; run {outcome.run_id}")
+    if outcome.pipeline_status == PIPELINE_REJECTED:
+        print("Inferência bloqueada pelo contrato (relatório agregado no log).", file=sys.stderr)
+    if outcome.tracking_status == TRACKING_FAILED:
+        print(
+            "Atenção: execução sem tracking completo no MLflow; ver o log JSONL.", file=sys.stderr
+        )
+    print(f"Log JSONL: {log_file}")
+    return outcome.exit_code
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -468,6 +504,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="verifica o tracking MLflow local (SQLite em mlruns/; exit 2 se destino não local)",
     )
     tracking_check.set_defaults(func=_cmd_tracking_check)
+
+    run_batch_cmd = commands.add_parser(
+        "run-batch",
+        help="processa um lote com etapas instrumentadas no MLflow local e em JSONL "
+        f"(exit 2 entrada, 3 contrato, 4 modelo, {EXIT_TRACKING} tracking incompleto)",
+    )
+    source = run_batch_cmd.add_mutually_exclusive_group(required=True)
+    source.add_argument("--scenario", choices=sorted(SCENARIOS), help="lote simulado")
+    source.add_argument("--input", type=Path, help="CSV do lote")
+    run_batch_cmd.add_argument(
+        "--manifest", type=Path, default=None, help="manifesto (padrão: <lote>_manifest.json)"
+    )
+    run_batch_cmd.add_argument(
+        "--simulation-dir", type=Path, default=Path("data/simulation"), help="lotes simulados"
+    )
+    run_batch_cmd.add_argument(
+        "--reference",
+        type=Path,
+        default=Path("data") / PARTITION_PATHS["train"],
+        help="referência de drift (treino)",
+    )
+    run_batch_cmd.add_argument(
+        "--model-dir", type=Path, default=Path("artifacts/model"), help="modelo e metadados"
+    )
+    run_batch_cmd.add_argument(
+        "--log-file", type=Path, default=None, help="log JSONL (padrão: logs/pipeline.jsonl)"
+    )
+    run_batch_cmd.set_defaults(func=_cmd_run_batch)
     return parser
 
 
