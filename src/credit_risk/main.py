@@ -12,6 +12,7 @@ from credit_risk.data.eda import format_summary, run_eda
 from credit_risk.data.loader import RawSchemaError, read_batch_csv, read_raw_credit
 from credit_risk.data.prepare import MANIFEST_NAME, PARTITION_PATHS, prepare_datasets
 from credit_risk.data.split import DEFAULT_SEED
+from credit_risk.governance.fairness import N_BOOTSTRAP, assess, write_outputs
 from credit_risk.governance.privacy import (
     PrivacyInputError,
     read_input,
@@ -22,6 +23,9 @@ from credit_risk.modeling.predict import default_output_path, run_inference, wri
 from credit_risk.modeling.train import (
     METADATA_FILE,
     ModelLoadError,
+    load_model,
+    predict_scores,
+    read_model_metadata,
     save_model,
     train_baseline,
 )
@@ -57,6 +61,7 @@ from credit_risk.validation.contracts import (
     SCHEMAS,
     TRAINING,
     ContractViolationError,
+    assert_valid,
     validate_batch,
 )
 
@@ -399,6 +404,54 @@ def _cmd_privacy_risk(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _fmt(value: float | None) -> str:
+    return "—" if value is None else f"{value:.3f}"
+
+
+def _cmd_fairness(args: argparse.Namespace) -> int:
+    path = args.data_dir / PARTITION_PATHS["evaluation"]
+    try:
+        df = read_batch_csv(path)
+    except CSV_READ_ERRORS as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    try:
+        assert_valid(df, TRAINING)
+        metadata = read_model_metadata(args.model_dir)
+        pipeline = load_model(args.model_dir)
+    except ContractViolationError as exc:
+        print(f"Avaliação bloqueada pelo contrato:\n{exc.report.summary()}", file=sys.stderr)
+        return EXIT_CONTRACT_VIOLATION
+    except ModelLoadError as exc:
+        print(f"Erro no modelo: {exc}", file=sys.stderr)
+        return EXIT_MODEL_ERROR
+    result = assess(df, predict_scores(pipeline, df), float(metadata["threshold"]), metadata,
+                    n_bootstrap=args.bootstrap, seed=args.seed)  # fmt: skip
+    write_outputs(result, args.output_dir, path, metadata)
+    print(f"Métricas por grupo ({path.name}, {result['rows']} linhas, limiar congelado "
+          f"{metadata['threshold']}, IC {result['config']['ci_level']:.0%} com "
+          f"{args.bootstrap} reamostragens):")  # fmt: skip
+    print(f"{'atributo':10} {'grupo':6} {'modelo':6} {'n':>5} {'inad.':>6} {'score':>6} "
+          f"{'positivos':>9} {'TPR':>6} {'FPR':>6} {'ROC-AUC':>7}")  # fmt: skip
+    for g in result["groups"]:
+        uses = "usa" if g["model_uses_attribute"] else "não"
+        if g["suppressed"]:
+            print(f"{g['attribute']:10} {g['group']:6} {uses:6} {g['n']:>5}  suprimido")
+            continue
+        print(f"{g['attribute']:10} {g['group']:6} {uses:6} {g['n']:>5} "
+              f"{_fmt(g['default_rate']):>6} {_fmt(g['mean_score']):>6} {_fmt(g['ppr']):>9} "
+              f"{_fmt(g['tpr']):>6} {_fmt(g['fpr']):>6} {_fmt(g['roc_auc']):>7}")  # fmt: skip
+    print("Disparidade (grupo de maior − grupo de menor valor pontual, par fixo no bootstrap):")
+    for d in result["disparities"]:
+        pair = f"{d['high_group']}−{d['low_group']}" if d["high_group"] else "—"
+        print(f"  {d['attribute']:10} {d['metric']:4} {pair:12} diferença {_fmt(d['difference'])} "
+              f"[{_fmt(d['difference_ci_low'])}, {_fmt(d['difference_ci_high'])}] "
+              f"razão {_fmt(d['ratio'])}")  # fmt: skip
+    print("Diferenças entre grupos não provam discriminação nem sua ausência.")
+    print(f"Resultados salvos em {args.output_dir}/")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -664,6 +717,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="destino do resumo agregado",
     )
     privacy.set_defaults(func=_cmd_privacy_risk)
+
+    fairness = commands.add_parser(
+        "fairness",
+        help="métricas por grupo do modelo congelado na avaliação, só agregados "
+        "(exit 2 entrada, 3 contrato, 4 modelo)",
+    )
+    fairness.add_argument(
+        "--data-dir", type=Path, default=Path("data"), help="raiz das partições gravadas"
+    )
+    fairness.add_argument(
+        "--model-dir", type=Path, default=Path("artifacts/model"), help="modelo e metadados"
+    )
+    fairness.add_argument(
+        "--output-dir", type=Path, default=Path("reports/governance"), help="destino"
+    )
+    fairness.add_argument(
+        "--bootstrap", type=int, default=N_BOOTSTRAP, help="reamostragens do bootstrap"
+    )
+    fairness.add_argument("--seed", type=int, default=42, help="seed do bootstrap")
+    fairness.set_defaults(func=_cmd_fairness)
     return parser
 
 

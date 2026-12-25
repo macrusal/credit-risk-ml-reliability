@@ -1,6 +1,6 @@
 # Governança de dados
 
-Etapa 4. Este documento cresce a cada tarefa: inventário, propósito, minimização e risco de identificação (4.1) e privacidade, base legal hipotética, retenção, acesso e Privacy by Design/Default (4.2). Disparidades por grupo (4.3) e análise causal (4.4) vêm nas próximas tarefas.
+Etapa 4. Este documento cresce a cada tarefa: inventário, propósito, minimização e risco de identificação (4.1), privacidade, base legal hipotética, retenção, acesso e Privacy by Design/Default (4.2) e disparidades por grupo (4.3). A análise causal (4.4) vem na próxima tarefa.
 
 ## Contexto (4.1)
 
@@ -144,7 +144,7 @@ Cada evidência é um teste ou arquivo deste repositório; `tests/unit/test_gove
 | Transparência | modelo linear (regressão logística) com coeficientes inspecionáveis; métricas e limites documentados | `docs/model.md` | **sem explicação individual**; propor motivos principais por decisão |
 | Segurança | tracking só local, destinos remotos recusados, telemetria desligada, nenhuma conexão de rede | `tests/unit/test_tracking.py::test_non_local_or_escaping_uri_is_rejected`; `tests/unit/test_tracking.py::test_telemetry_disabled_by_package_outside_test_environment`; `tests/integration/test_run_batch_cli.py::test_run_batch_opens_no_network_connection` | criptografia em repouso, autenticação, segregação de ambientes |
 | Prevenção | logs e artefatos sem IDs nem valores individuais; mensagens de exceção não gravadas | `tests/integration/test_run_batch_cli.py::test_logs_tags_and_artifacts_have_no_ids_or_unlisted_fields`; `tests/integration/test_run_batch_cli.py::test_unexpected_error_closes_run_failed_without_leaking_message`; `tests/unit/test_contracts.py::test_report_and_logs_hide_values_and_ids` | revisão periódica de saídas (ex.: a EDA, abaixo) |
-| Não discriminação | atributos protegidos fora do modelo; auditoria por grupo com supressão de grupos pequenos | 4.3 (pendente) | monitorar disparidades a cada lote |
+| Não discriminação | atributos protegidos fora do modelo; auditoria por grupo com supressão de grupos pequenos | `tests/unit/test_fairness.py::test_assess_suppresses_below_100_and_compares_only_reported`; seção 4.3 | monitorar disparidades a cada lote |
 | Livre acesso | — | — | canal do titular (art. 18) |
 | Responsabilização | execuções correlacionadas por `batch_id` e `run_id`; hashes de dados e modelo | `tests/unit/test_observability.py::test_jsonl_keeps_only_allowed_fields_and_context`; `tests/unit/test_train.py::test_load_rejects_tampered_model` | registro de acesso humano e de decisões revisadas |
 
@@ -205,3 +205,77 @@ Padrões efetivos, sem configuração adicional de quem opera:
 - Retenção, perfis e revisão humana são propostas para o cenário hipotético; nada disso é implementado no código.
 - O enquadramento da atividade acadêmica (art. 4º) não é decidido aqui.
 - Os controles testados protegem a execução local; não cobrem a máquina, o sistema de arquivos nem backups de quem opera.
+
+## Disparidades por grupo (4.3)
+
+```bash
+uv run --offline python -m credit_risk.main fairness
+```
+
+Avalia o **modelo e o limiar congelados** (0,5, de `metadata.json`, modelo verificado por SHA-256) na partição `evaluation` (6.003 linhas, validada pelo contrato de treino). Nada é retreinado, recalibrado nem mitigado. Saídas só agregadas em `reports/governance/group_metrics.csv` e `group_metrics.json` (não versionados).
+
+**Regras fixadas antes de calcular as métricas** (os tamanhos dos grupos foram consultados só para saber quais seriam suprimidos):
+
+- Grupos: `SEX`, faixas de `AGE` (21–29, 30–39, 40–49, 50+, as mesmas da 4.1), `MARRIAGE` e `EDUCATION`. **`EDUCATION` é usada pelo modelo; `SEX`, `AGE` e `MARRIAGE` não.**
+- Grupo com menos de **100** registros: suprimido (aparece como `<100`, sem métricas), e não é agrupado com outros códigos.
+- TPR e FNR exigem ao menos **30 positivos**; FPR, **30 negativos**; ROC-AUC, 30 de cada classe. Abaixo disso, a métrica fica vazia com o motivo "denominador insuficiente", nunca zero.
+- Intervalos de 95% por bootstrap com **1.000 reamostragens da partição inteira**, percentis, seed 42; reamostragens em que a métrica fica indefinida são descartadas, e o número de válidas é registrado.
+- Disparidade por atributo, só entre grupos reportados: **diferença com sinal entre o grupo de maior e o de menor valor pontual**, com o par fixado em todas as reamostragens (assim o intervalo pode cruzar o zero), e a razão menor/maior. A razão 0,8 ("regra dos 4/5") é **só referência de leitura, não critério legal nem limiar de alerta**.
+
+Métricas: `default_rate` (inadimplência observada), `mean_score`, `calibration_gap` (score médio − inadimplência observada), `ppr` (proporção prevista como inadimplente), `tpr`, `fpr`, `fnr` e `roc_auc`. A ROC-AUC geral calculada pelo comando é 0,7587, igual à avaliação congelada (conferência independente da implementação).
+
+### Resultados reais (2026-12-25)
+
+| Atributo | Grupo | No modelo | n | Inadimplência | Score médio | Positivos previstos | TPR | FPR | ROC-AUC |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `SEX` | 1 (masc.) | não | 2.331 | 0,234 | 0,228 | 0,127 [0,113; 0,140] | 0,376 [0,336; 0,415] | 0,050 [0,040; 0,060] | 0,775 [0,750; 0,799] |
+| | 2 (fem.) | não | 3.672 | 0,213 | 0,216 | 0,112 [0,102; 0,123] | 0,344 [0,312; 0,376] | 0,049 [0,041; 0,057] | 0,747 [0,726; 0,765] |
+| `AGE` | 21–29 | não | 1.925 | 0,229 | 0,239 | 0,142 [0,126; 0,158] | 0,409 [0,365; 0,455] | 0,063 [0,051; 0,076] | 0,765 [0,738; 0,791] |
+| | 30–39 | não | 2.247 | 0,207 | 0,209 | 0,098 [0,086; 0,110] | 0,326 [0,289; 0,369] | 0,038 [0,030; 0,047] | 0,757 [0,732; 0,782] |
+| | 40–49 | não | 1.276 | 0,224 | 0,213 | 0,111 [0,093; 0,127] | 0,329 [0,275; 0,385] | 0,048 [0,035; 0,061] | 0,768 [0,739; 0,801] |
+| | 50+ | não | 555 | 0,243 | 0,228 | 0,130 [0,101; 0,160] | 0,356 [0,278; 0,431] | 0,057 [0,035; 0,081] | 0,724 [0,671; 0,775] |
+| `MARRIAGE` | 1 (casado) | não | 2.727 | 0,245 | 0,224 | 0,124 [0,112; 0,137] | 0,361 [0,324; 0,396] | 0,048 [0,038; 0,057] | 0,757 [0,734; 0,777] |
+| | 2 (solteiro) | não | 3.190 | 0,202 | 0,219 | 0,113 [0,102; 0,125] | 0,357 [0,321; 0,394] | 0,052 [0,043; 0,061] | 0,765 [0,742; 0,785] |
+| | 0, 3 | não | <100 cada | suprimidos (2 grupos, 86 registros) | | | | | |
+| `EDUCATION` | 1 (pós-grad.) | **sim** | 2.149 | 0,189 | 0,191 | 0,075 [0,065; 0,087] | 0,285 [0,244; 0,330] | 0,026 [0,019; 0,034] | 0,773 [0,745; 0,800] |
+| | 2 (universidade) | **sim** | 2.755 | 0,240 | 0,240 | 0,139 [0,126; 0,151] | 0,388 [0,349; 0,423] | 0,060 [0,050; 0,071] | 0,754 [0,733; 0,776] |
+| | 3 (ensino médio) | **sim** | 1.003 | 0,253 | 0,245 | 0,158 [0,136; 0,179] | 0,398 [0,335; 0,456] | 0,076 [0,058; 0,094] | 0,721 [0,684; 0,758] |
+| | 0, 4, 5, 6 | **sim** | <100 cada | suprimidos (4 grupos, 96 registros) | | | | | |
+| Todos | | | 6.003 | 0,221 | 0,221 | 0,118 | 0,357 | 0,050 | 0,759 |
+
+Disparidades (diferença maior − menor grupo, com intervalo; razão menor/maior):
+
+| Atributo | Positivos previstos | TPR | FPR |
+|---|---|---|---|
+| `SEX` (1 − 2) | +0,015 [−0,002; 0,031]; razão 0,88 | +0,031 [−0,021; 0,083]; 0,92 | +0,001 [−0,011; 0,014]; 0,97 |
+| `AGE` (21–29 − 30–39) | +0,045 [0,026; 0,064]; razão 0,68 | +0,083 [0,020; 0,142]; 0,80 | +0,026 [0,010; 0,040]; 0,59 |
+| `MARRIAGE` | 1 − 2: +0,011 [−0,006; 0,028]; 0,91 | 1 − 2: +0,004 [−0,048; 0,056]; 0,99 | 2 − 1: +0,004 [−0,008; 0,017]; 0,92 |
+| `EDUCATION` (3 − 1) | +0,082 [0,058; 0,104]; razão 0,48 | +0,113 [0,037; 0,186]; 0,72 | +0,050 [0,029; 0,068]; 0,35 |
+
+### Leitura
+
+- **`SEX` e `MARRIAGE`:** as diferenças de positivos previstos, TPR e FPR são pequenas e os intervalos cruzam o zero; não há evidência de disparidade nesta amostra, o que **não prova ausência de disparidade**.
+- **`EDUCATION` (usada pelo modelo):** a maior disparidade. Ensino médio (3) é classificado como inadimplente 2,1 vezes mais que pós-graduação (1), e a FPR (bons pagadores marcados como risco) é quase 3 vezes maior (0,076 contra 0,026). Parte disso acompanha a inadimplência observada, maior no grupo 3 (0,253 contra 0,189), e a calibração média é próxima de zero nos três grupos; ainda assim, a diferença de FPR significa mais pessoas adimplentes desse grupo afetadas por um erro do modelo.
+- **`AGE` (não usada pelo modelo):** 21–29 tem mais positivos previstos e FPR maior que 30–39, com intervalos que não cruzam o zero. Como a idade está fora do modelo, a diferença vem de outras variáveis associadas a ela, o que ilustra que **excluir o atributo não elimina a disparidade**. O grupo 50+ tem a menor ROC-AUC (0,724), com intervalo largo pelo tamanho menor.
+- **Calibração por grupo:** o modelo subestima o risco de casados (`calibration_gap` −0,021 [−0,036; −0,007]) e superestima o de solteiros (+0,017 [0,004; 0,029]), sem usar `MARRIAGE`.
+- A razão abaixo de 0,8 em `EDUCATION` e `AGE` é um sinal para investigação, não um veredito.
+
+Diferenças entre grupos **não provam discriminação nem sua ausência**: podem refletir diferenças reais de risco, viés nos rótulos históricos ou variáveis que funcionam como proxy. A decisão sobre o que é aceitável cabe a uma revisão humana com contexto de negócio e jurídico.
+
+### Mitigações possíveis (documentadas, não aplicadas)
+
+| Opção | O que faz | Custo ou risco |
+|---|---|---|
+| Revisão humana perto do limiar | casos com score próximo de 0,5 passam por analista | custo operacional; consistência entre analistas |
+| Monitoramento por grupo a cada lote | as mesmas métricas no `run-batch`, com alerta | exige atributos protegidos na operação, com acesso restrito (4.2) |
+| Retirar ou generalizar `EDUCATION` | reduz o uso direto do atributo | pode perder desempenho e não remove proxies (como mostra `AGE`) |
+| Reponderação ou restrição de equidade no treino | equilibra taxas de erro entre grupos | troca entre critérios de equidade incompatíveis entre si; exige novo treino e validação |
+| Limiares por grupo | iguala TPR ou FPR | usa o atributo na decisão, o que pode ser vedado (ex.: Lei 12.414, art. 7º-A, para `SEX`) |
+
+### Limitações (4.3)
+
+- Uma única partição de 6.003 linhas; grupos de 555 a 3.672 registros. Intervalos largos em 50+ e `EDUCATION` 3.
+- Com mais de dois grupos, o par comparado é escolhido pela própria estimativa pontual; o intervalo fixa o par, mas não corrige esse efeito de seleção (tende a favorecer diferenças maiores).
+- Sem interseções (ex.: sexo × idade) e sem modelo explícito de proxies.
+- Grupos suprimidos ficam fora da comparação; seus totais por atributo são publicados, e o tamanho de um grupo só seria dedutível se fosse o único suprimido do atributo (não é o caso aqui).
+- Os rótulos são históricos (Taiwan, 2005) e podem carregar viés; métricas de erro herdam esse viés.
