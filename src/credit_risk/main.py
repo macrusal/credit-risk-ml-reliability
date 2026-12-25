@@ -21,6 +21,7 @@ from credit_risk.modeling.train import (
 )
 from credit_risk.monitoring.alerts import max_severity
 from credit_risk.monitoring.alerts import summarize as alert_counts
+from credit_risk.monitoring.demo import run_demo
 from credit_risk.monitoring.evidently_report import report_scenarios
 from credit_risk.monitoring.observability import (
     EXIT_TRACKING,
@@ -331,6 +332,44 @@ def _cmd_run_batch(args: argparse.Namespace) -> int:
     return outcome.exit_code
 
 
+def _cmd_demo(args: argparse.Namespace) -> int:
+    try:
+        config = resolve_tracking()
+        demo_id, rows = run_demo(
+            args.simulation_dir, args.invalid, args.reference, args.model_dir, config,
+            args.log_file or PROJECT_ROOT / "logs" / "pipeline.jsonl", args.output_dir,
+        )  # fmt: skip
+    except TrackingConfigError as exc:
+        print(f"Tracking recusado: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    except MonitoringInputError as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    print(f"\nDemonstração {demo_id} (filtro no MLflow UI: tags.demo_id = '{demo_id}')")
+    header = f"{'papel':18} {'lote':18} {'MLflow':8} {'exit':>4} {'alerta máx.':11} C/W/I  "
+    print(header + f"{'drift':22} {'ROC-AUC (Δ)':18} {'observ.':8} confere")
+    for row in rows:
+        counts = "/".join(
+            "—" if row[k] is None else f"{row[k]:.0f}"
+            for k in ("alerts_critical", "alerts_warning", "alerts_info")
+        )
+        roc = (
+            "—" if row["roc_auc"] is None else f"{row['roc_auc']:.4f} ({row['delta_roc_auc']:+.4f})"
+        )
+        print(
+            f"{row['role']:18} {row['batch_name'] or '—':18} {row['mlflow_status'] or '—':8} "
+            f"{row['exit_code']:>4} {row['alert_max_severity'] or '—':11} {counts:6} "
+            f"{row['drift_features'] or '—':22} {roc:18} {row['observability_status'] or '—':8} "
+            f"{'sim' if row['matches_expected'] else 'NÃO'}"
+        )
+    print(f"Resumo lido do backend em {args.output_dir}/")
+    diverged = [row["role"] for row in rows if not row["matches_expected"]]
+    if diverged:
+        print(f"Resultado técnico divergente do esperado: {', '.join(diverged)}", file=sys.stderr)
+        return 1
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -547,6 +586,37 @@ def build_parser() -> argparse.ArgumentParser:
         "--log-file", type=Path, default=None, help="log JSONL (padrão: logs/pipeline.jsonl)"
     )
     run_batch_cmd.set_defaults(func=_cmd_run_batch)
+
+    demo = commands.add_parser(
+        "demo",
+        help="demonstração: M1–M4 e lote inválido no MLflow local com o mesmo demo_id "
+        "(exit 0 se cada lote tem o resultado técnico esperado, 1 se diverge, 2 entrada)",
+    )
+    demo.add_argument(
+        "--simulation-dir", type=Path, default=Path("data/simulation"), help="lotes simulados"
+    )
+    demo.add_argument(
+        "--invalid", type=Path, default=Path("data/production/invalid.csv"), help="lote inválido"
+    )
+    demo.add_argument(
+        "--reference",
+        type=Path,
+        default=Path("data") / PARTITION_PATHS["train"],
+        help="referência de drift (treino)",
+    )
+    demo.add_argument(
+        "--model-dir", type=Path, default=Path("artifacts/model"), help="modelo e metadados"
+    )
+    demo.add_argument(
+        "--log-file", type=Path, default=None, help="log JSONL (padrão: logs/pipeline.jsonl)"
+    )
+    demo.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("reports/observability"),
+        help="destino do resumo da demonstração",
+    )
+    demo.set_defaults(func=_cmd_demo)
     return parser
 
 

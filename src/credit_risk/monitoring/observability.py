@@ -504,6 +504,7 @@ def run_batch(
     config: TrackingConfig,
     log_file: Path,
     manifest_path: Path | None = None,
+    extra_tags: dict[str, str] | None = None,
 ) -> BatchOutcome:
     """Executa as etapas do lote; a falha de uma etapa encerra a execução como FAILED."""
     manifest_path = manifest_path or default_manifest(input_path)
@@ -517,6 +518,7 @@ def run_batch(
     token = _context.set({"batch_id": batch_id, "run_id": None, "stage": None})
     try:
         tags = {"batch_id": batch_id, "batch_name": input_path.stem, "batch_sha256": sha or ""}
+        tags.update(extra_tags or {})  # por exemplo, `demo_id` e `demo_role` da demonstração
         start = time.perf_counter()
         tracker = RunTracker(config, batch_id, tags)
         _set_context(run_id=tracker.run_id)

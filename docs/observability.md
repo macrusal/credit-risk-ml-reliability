@@ -1,6 +1,6 @@
 # Observabilidade
 
-Etapa 3. Este documento cresce a cada tarefa: configuração do tracking (3.1), instrumentação do pipeline por lote (3.2) e métricas de resultado, alertas, saúde operacional e artefatos (3.3).
+Etapa 3. Este documento cresce a cada tarefa: configuração do tracking (3.1), instrumentação do pipeline por lote (3.2) e métricas de resultado, alertas, saúde operacional e artefatos (3.3) e demonstração com lotes normal, degradados e inválido (3.4).
 
 ## Tracking MLflow local (tarefa 3.1)
 
@@ -229,3 +229,57 @@ Os quatro cenários têm 80 métricas e `observability_status=complete`; o invá
 - O HTML do Evidently fica fora de lotes menores que 3.000 linhas; o mínimo de 20 registros por faixa é uma proteção conservadora, não uma garantia formal de anonimização. Revise qualquer HTML antes de compartilhá-lo.
 - O `logs/pipeline.jsonl` anexado termina na etapa `report`: o evento `run_finished` só existe no JSONL local.
 - A etapa `report` roda o Evidently de novo sobre o lote (≈ 1,5 s nos cenários reais).
+
+## Demonstração (tarefa 3.4)
+
+```bash
+uv run --offline python -m credit_risk.main demo
+```
+
+Executa, pelo mesmo caminho do `run-batch`, os cinco lotes já existentes, todos com a mesma tag `demo_id` (horário UTC do início) e a tag `demo_role`. Não apaga execuções antigas: filtrar por `demo_id` isola a demonstração.
+
+| `demo_role` | Lote | Papel | Resultado técnico esperado |
+|---|---|---|---|
+| `normal` | `data/simulation/control.csv` (M1) | operação normal | `succeeded`, exit 0 |
+| `baixa_intensidade` | `data_drift_light.csv` (M2) | mudança pequena, sem drift detectado | `succeeded`, exit 0 |
+| `data_drift` | `data_drift_strong.csv` (M3) | data drift detectado | `succeeded`, exit 0 |
+| `concept_drift` | `concept_drift.csv` (M4) | degradação de desempenho, rótulos sintéticos | `succeeded`, exit 0 |
+| `invalido` | `data/production/invalid.csv` | bloqueio da inferência | `rejected`, exit 3 |
+
+Pré-requisitos: os quatro lotes simulados (`simulate --scenario all --seed 42`), o lote inválido (`make-invalid`), o modelo e a referência de treino. Se algum lote ou manifesto faltar, o comando termina com **exit 2 antes de criar qualquer execução**, listando os arquivos ausentes.
+
+O comando sai com **0** quando cada lote tem o resultado técnico esperado e `observability_status=complete`, e com **1** quando algum diverge (a linha aparece com `confere = NÃO`). Os alertas não entram nesse critério: um WARNING de drift no M3 é o comportamento esperado. O resumo é lido **do backend do MLflow** depois das execuções e gravado em `reports/observability/demo_summary.csv` e `demo_summary.json` (não versionados).
+
+### Resultado real (2026-12-25)
+
+```text
+Demonstração demo-20261225T213303Z (filtro no MLflow UI: tags.demo_id = 'demo-20261225T213303Z')
+papel              lote               MLflow   exit alerta máx. C/W/I  drift                  ROC-AUC (Δ)        observ.  confere
+normal             control            FINISHED    0 NONE        0/0/0  —                      0.7610 (+0.0023)   complete sim
+baixa_intensidade  data_drift_light   FINISHED    0 INFO        0/0/13 —                      0.7714 (+0.0127)   complete sim
+data_drift         data_drift_strong  FINISHED    0 WARNING     0/2/11 LIMIT_BAL;PAY_AMT1     0.7694 (+0.0107)   complete sim
+concept_drift      concept_drift      FINISHED    0 WARNING     0/1/0  —                      0.7027 (-0.0560)   complete sim
+invalido           invalid            FAILED      3 CRITICAL    1/0/0  —                      —                  complete sim
+```
+
+Exit 0. Os valores são os da 3.3 e estão fixados no teste com dados reais (`test_demo_on_real_batches`). O ROC-AUC do M4 usa rótulos sintéticos; o WARNING dele dispara com a seed 42, mas só em 5 de 20 seeds (tarefa 2.6).
+
+**Interface servindo os dados.** Com o `mlflow ui` em `127.0.0.1` sobre o `mlruns/` do projeto, a API REST local do próprio servidor (`/api/2.0/mlflow/runs/search` com `tags.demo_id = '<id>'`) devolveu as 5 execuções: 4 `FINISHED` com 80 métricas e 1 `FAILED` (inválido) com 20, todas com `observability_status=complete`; o processo foi encerrado em seguida. O teste opcional `test_ui_serves_demo_runs_on_loopback` faz o mesmo com dados sintéticos (`CREDIT_RISK_UI_SMOKE=1`). Isso prova que a interface serve os registros, **não substitui a verificação visual**.
+
+### Roteiro de verificação visual
+
+1. Abrir a interface (comando da seção "Interface web") e acessar `http://127.0.0.1:5000`.
+2. Experimento `credit-risk-ml-reliability`; na busca, `tags.demo_id = '<id impresso pelo demo>'`.
+3. Em **Columns**, exibir as tags `demo_role`, `pipeline_status`, `alert_max_severity`, `observability_status` e as métricas `alerts_critical`, `alerts_warning`, `alerts_info`, `features_with_drift`, `max_psi`, `roc_auc`, `delta_roc_auc`.
+4. Conferir: o inválido aparece como `FAILED` com `CRITICAL` e sem métricas de drift ou desempenho; o M3 com `features_with_drift = 2`; o M4 com `delta_roc_auc = -0,056` e `label_source = sintético`.
+5. Selecionar as 5 execuções e usar **Compare**: comparar `alerts_*`, `max_psi`, `psi_LIMIT_BAL`, `psi_PAY_AMT1` e `roc_auc`.
+6. Abrir os artefatos: no M3, `evidently/report.html` e `alerts.json`; no inválido, `validation_report.json` e `alerts.json`; em qualquer uma, `logs/pipeline.jsonl` (mesmo `run_id` em todas as linhas).
+7. Com a aba Network das ferramentas do desenvolvedor aberta, confirmar que só há requisições para `127.0.0.1`.
+
+Capturas de tela são evidência complementar; a evidência reproduzível é o comando `demo`, o resumo lido do backend e os testes.
+
+### Limitações (3.4)
+
+- A demonstração reaproveita lotes simulados; não representa coortes temporais reais.
+- Cada execução do `demo` cria 5 novas execuções no `mlruns/`; o `demo_id` separa as demonstrações, mas o banco cresce.
+- A verificação visual da interface depende de confirmação humana.
