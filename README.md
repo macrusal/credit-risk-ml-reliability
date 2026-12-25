@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapas 0 (fundação) e 1 (baseline e contratos) implementadas; CI Quality Gate ativo. Etapa 2 (drift) em andamento: tarefas 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Evidências consolidadas neste README e em `docs/`.
+> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) em andamento: tarefa 3.1 (tracking MLflow local) implementada. Evidências consolidadas neste README e em `docs/`.
 
 ## Pré-requisitos
 
@@ -207,7 +207,23 @@ uv run --offline python -m credit_risk.main sensitivity --seeds 20
 
 Os quatro cenários regenerados em memória com as seeds 1 a 20, com todos os parâmetros congelados. M1: nenhuma feature com drift em 20 seeds. M2: nenhuma detecção. M3: `LIMIT_BAL` e `PAY_AMT1` detectadas em 20 de 20, sem outras features. M4: nenhum drift em X; o ROC-AUC fica abaixo do M1 da mesma seed em todas as 20 (queda mediana de 0,051), mas o indicador fixo de 0,05 contra a avaliação só dispara em 5 de 20: **o resultado da seed 42 é mais favorável do que o típico**. Saídas em `reports/drift/sensitivity/`; detalhes e limitações consolidadas em [docs/drift.md](docs/drift.md#sensibilidade-à-seed-tarefa-26).
 
-Observabilidade com MLflow (etapa 3): PENDENTE.
+## Observabilidade com MLflow (Etapa 3)
+
+Tracking **somente local**: SQLite em `mlruns/mlflow.db`, artefatos em `mlruns/artifacts/` (não versionados), telemetria do MLflow e do Evidently desligada pelo pacote. URIs fora do projeto, inclusive em `MLFLOW_TRACKING_URI`, são recusados com exit 2.
+
+```bash
+uv run --offline python -m credit_risk.main tracking-check
+```
+
+Grava e relê uma execução de verificação (tag `kind=smoke`, parâmetro, métrica e artefato JSON). Interface web só em loopback:
+
+```bash
+MLFLOW_DISABLE_TELEMETRY=true DO_NOT_TRACK=1 uv run --offline mlflow ui \
+  --backend-store-uri sqlite:///mlruns/mlflow.db --default-artifact-root ./mlruns/artifacts \
+  --host 127.0.0.1 --port 5000
+```
+
+Detalhes, testes de bloqueio e limitações em [docs/observability.md](docs/observability.md). Instrumentação do pipeline, métricas e alertas: PENDENTES (tarefas 3.2 a 3.5).
 
 ## Governança (LGPD) e causalidade
 

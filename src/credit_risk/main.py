@@ -22,6 +22,12 @@ from credit_risk.modeling.train import (
 from credit_risk.monitoring.evidently_report import report_scenarios
 from credit_risk.monitoring.scenario_report import MonitoringInputError, monitor_scenarios
 from credit_risk.monitoring.sensitivity import DEFAULT_SEEDS, sensitivity_analysis
+from credit_risk.monitoring.tracking import (
+    TrackingConfigError,
+    resolve_tracking,
+    smoke_artifacts,
+    smoke_run,
+)
 from credit_risk.simulation.invalid_batch import manifest_path, write_invalid_batch
 from credit_risk.simulation.scenarios import (
     DEFAULT_ROWS,
@@ -259,6 +265,21 @@ def _cmd_sensitivity(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_tracking_check(args: argparse.Namespace) -> int:
+    try:
+        config = resolve_tracking()
+        run = smoke_run(config)
+    except TrackingConfigError as exc:
+        print(f"Tracking recusado: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    print(f"Tracking local: {config.tracking_uri}")
+    print(f"Artefatos: {config.artifacts}")
+    print(f"Experimento {run.info.experiment_id}, run {run.info.run_id}: {run.info.status}")
+    print(f"tags kind={run.data.tags.get('kind')}; params {run.data.params}; ", end="")
+    print(f"métricas {run.data.metrics}; artefatos {smoke_artifacts(config, run)}")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -441,6 +462,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="destino dos resultados",
     )
     sensitivity.set_defaults(func=_cmd_sensitivity)
+
+    tracking_check = commands.add_parser(
+        "tracking-check",
+        help="verifica o tracking MLflow local (SQLite em mlruns/; exit 2 se destino não local)",
+    )
+    tracking_check.set_defaults(func=_cmd_tracking_check)
     return parser
 
 
