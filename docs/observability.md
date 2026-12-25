@@ -1,6 +1,6 @@
 # Observabilidade
 
-Etapa 3. Este documento cresce a cada tarefa: configuração do tracking (3.1), instrumentação do pipeline por lote (3.2) e métricas de resultado, alertas, saúde operacional e artefatos (3.3) e demonstração com lotes normal, degradados e inválido (3.4).
+Etapa 3. Este documento cresce a cada tarefa: configuração do tracking (3.1), instrumentação do pipeline por lote (3.2) e métricas de resultado, alertas, saúde operacional e artefatos (3.3), demonstração com lotes normal, degradados e inválido (3.4) e catálogo de métricas e limitações consolidadas (3.5). Operação passo a passo: [operations.md](operations.md).
 
 ## Tracking MLflow local (tarefa 3.1)
 
@@ -283,3 +283,71 @@ Capturas de tela são evidência complementar; a evidência reproduzível é o c
 - A demonstração reaproveita lotes simulados; não representa coortes temporais reais.
 - Cada execução do `demo` cria 5 novas execuções no `mlruns/`; o `demo_id` separa as demonstrações, mas o banco cresce.
 - A verificação visual da interface depende de confirmação humana.
+
+## Catálogo de métricas e tags (tarefa 3.5)
+
+Todas as métricas e tags que o `run-batch` grava por execução, conferidas contra o backend do fluxo do zero (80 métricas num lote com rótulos, 20 no lote inválido). Limiar "2.4" e "2.6" são os congelados na Etapa 2 ([drift.md](drift.md)), sem recalibração; "3.3" é decisão operacional nova. Uma métrica só existe se a etapa que a produz rodou.
+
+### Métricas
+
+| Métrica | Unidade | Significado | Limiar (origem) | Ação recomendada |
+|---|---|---|---|---|
+| `rows_in`, `columns_in` | linhas, colunas | tamanho do lote lido (ingestão) | — | conferir com o manifesto se inesperado |
+| `rows_validated` | linhas | linhas submetidas ao contrato | — | — |
+| `rows_rejected` | linhas | linhas do lote rejeitado (`rows_in` com violação, 0 sem) | > 0 bloqueia a inferência (contrato, Etapa 1) | ver `validation_report.json` |
+| `violated_rules` | regras | regras rígidas violadas | > 0 → `contract_violation` CRITICAL | corrigir a origem |
+| `violation_count` | ocorrências | células que violaram alguma regra | — | idem |
+| `rows_scored` | linhas | linhas com previsão | — | deve igualar `rows_in` |
+| `predicted_default_rate` | fração (0–1) | proporção prevista como inadimplente no limiar do modelo | — | comparar entre lotes |
+| `mean_score` | probabilidade (0–1) | score médio do lote | — | comparar entre lotes |
+| `rows_reference`, `features_evaluated` | linhas, features | referência de treino usada e features comparadas (20) | — | — |
+| `psi_<feature>` | adimensional | PSI da feature contra o treino | 0,10 e 0,25 (2.4) | ver `max_psi` |
+| `drift_<feature>` | 0/1 | 1 se a feature tem drift pela regra combinada | KS+Holm (α = 0,05) e PSI ≥ 0,10 (2.4) | investigar a feature no HTML |
+| `features_with_drift` | features | soma de `drift_<feature>` | ≥ 1 → `data_drift` | idem |
+| `features_ks_reject` | features | KS rejeitado após Holm, com ou sem magnitude | — (sem PSI → INFO) | nenhuma isoladamente |
+| `max_psi` | adimensional | maior PSI entre as features | ≥ 0,25 CRITICAL; ≥ 0,10 WARNING se com drift (2.4) | idem |
+| `rows_labeled` | linhas | linhas com rótulo usadas no desempenho | — | — |
+| `roc_auc` | 0–1 | ROC-AUC no lote | — | ver `delta_roc_auc` |
+| `average_precision` | 0–1 | área sob a curva precisão-recall | — | comparar entre lotes |
+| `precision`, `recall`, `f1` | 0–1 | no limiar do modelo | — | comparar entre lotes |
+| `default_rate` | fração (0–1) | inadimplência observada nos rótulos | — | contexto para precisão/recall |
+| `delta_roc_auc` | pontos de ROC-AUC | `roc_auc` − 0,7587 (avaliação) | ≤ −0,05 → `roc_auc_drop` WARNING (2.4) | confirmar com rótulos reais |
+| `roc_auc_drop_indicator` | 0/1 | 1 se `delta_roc_auc` ≤ −0,05 | idem; sensível à seed (2.6: 5/20) | idem |
+| `alerts_info`, `alerts_warning`, `alerts_critical` | alertas | contagem por severidade | — | ler `alerts.json` |
+| `alert_max_level` | 0–3 | 0 nenhum, 1 INFO, 2 WARNING, 3 CRITICAL | — | ver matriz da 3.3 |
+| `health_backend_latency_seconds` | segundos | uma consulta mínima ao SQLite | — | se alto, checar o disco |
+| `health_artifacts_writable` | 0/1 | `mlruns/artifacts/` aceita gravação | 0 → CRITICAL (3.3) | corrigir permissões |
+| `health_disk_free_gb` | GB (10⁹ bytes) | espaço livre no volume do projeto | < 1 → WARNING (3.3) | liberar espaço |
+| `cpu_seconds` | segundos de CPU | CPU do processo desde o início (soma dos núcleos) | — | só comparação relativa |
+| `max_rss_mb` | MiB | pico de memória residente do processo | — | só comparação relativa |
+| `<etapa>_duration_seconds` | segundos | relógio de cada etapa (`ingestion`, `validation`, `inference`, `drift`, `performance`, `report`) | — | identificar a etapa lenta |
+| `total_duration_seconds` | segundos | relógio da execução inteira | — | — |
+| `artifacts_logged` | arquivos | artefatos anexados pela etapa `report` | — | 9 com drift e HTML; 5 no inválido |
+
+### Tags
+
+| Tag | Valores | Significado |
+|---|---|---|
+| `kind` | `batch`, `smoke` | execução de lote ou de verificação (`tracking-check`) |
+| `batch_id`, `batch_name`, `batch_sha256` | texto | identidade do lote (`<nome>-<sha12>`) |
+| `scenario`, `period`, `label_source` | do manifesto | cenário, período simulado e origem dos rótulos (`sintético` no M4) |
+| `model_sha256` | hash | modelo efetivamente usado |
+| `pipeline_status` | `succeeded`, `rejected`, `failed` | status técnico do pipeline (não é severidade) |
+| `failure_stage`, `error_class` | etapa, classe | onde e qual erro (só a classe, sem mensagem) |
+| `stage_<etapa>_status` | `succeeded`, `failed`, `skipped`, `not_run` | status de cada etapa |
+| `alert_max_severity` | `NONE`, `INFO`, `WARNING`, `CRITICAL` | maior severidade de alerta |
+| `performance_status`, `performance_unavailable` | `available`, `partial`, `unavailable`; nomes | desempenho calculado ou omitido |
+| `evidently_html` | `logged`, `skipped` | HTML anexado ou não (regra de 3.000 linhas) |
+| `observability_status` | `complete` ou ausente | registro completo; ausente = incompleto (`partial` no JSONL) |
+| `demo_id`, `demo_role` | texto | só nas execuções do `demo` |
+
+## Limitações do monitoramento local (consolidadas)
+
+- **Não é produção.** Processo único, sob demanda, numa máquina; sem agendamento, rotação de logs, retenção, autenticação nem alta disponibilidade. SQLite atende um usuário por vez.
+- **Lotes simulados.** M1–M4 são derivados da partição de produção com mecanismos congelados na Etapa 2; não representam coortes temporais reais. O M4 usa rótulos sintéticos: o alerta de desempenho dele não mede desempenho real, e o indicador de ROC-AUC dispara só em 5 de 20 seeds (2.6).
+- **Limiares.** Os de drift e ROC-AUC vêm da Etapa 2 e não foram recalibrados; `roc_auc_drop` não tem nível CRITICAL. O de disco (1 GB) é decisão operacional nova, não calibrada.
+- **Recursos e durações** dependem da máquina, variam entre execuções e não indicam latência de produção (ver limitações da 3.3).
+- **Telemetria.** Desligada pelo pacote (`DO_NOT_TRACK`, `MLFLOW_DISABLE_TELEMETRY`) e pelos comandos documentados da interface; isso não substitui controle de rede do sistema.
+- **Privacidade.** Artefatos só com agregados; o HTML do Evidently só em lotes ≥ 3.000 linhas, proteção conservadora e não garantia formal. Revisar antes de compartilhar.
+- **Registro incompleto.** Se o MLflow falha no meio, a execução pode ficar parcial ou `RUNNING`; o JSONL local é a fonte de verdade e o comando sai com 5.
+- **Verificação visual** da interface e legibilidade do HTML dependem de revisão humana.

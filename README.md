@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) em andamento: tarefas 3.1 (tracking MLflow local), 3.2 (execução instrumentada por lote), 3.3 (métricas, alertas e artefatos) e 3.4 (demonstração) implementadas. Evidências consolidadas neste README e em `docs/`.
+> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) implementada: tarefas 3.1 (tracking MLflow local), 3.2 (execução instrumentada por lote), 3.3 (métricas, alertas e artefatos), 3.4 (demonstração) e 3.5 (guia operacional e fechamento). R3 — Observabilidade e Logs implementado, aguardando revisão (verificação visual da interface pendente). Evidências consolidadas neste README e em `docs/`.
 
 ## Pré-requisitos
 
@@ -60,6 +60,22 @@ Executado do zero em diretório isolado em 2026-12-22, a partir do dataset bruto
 | 6 | `sensitivity --seeds 20` | 0 | M1 0/20 falsos alarmes; M3 20/20 detecções; M4 queda pareada em 20/20 |
 
 Exit codes da CLI: 0 sucesso, 2 erro de entrada, 3 violação de contrato, 4 erro de integridade/metadados/carga do modelo.
+
+## Fluxo completo (Etapa 3)
+
+Executado do zero em 2026-12-25 numa cópia isolada do projeto (`build/e2e-etapa3/`, ambiente próprio criado offline do `uv.lock`, tracking em `mlruns/` da própria cópia), a partir do dataset bruto: modelo, lotes M1–M4 e lote inválido idênticos byte a byte aos do repositório, e a tabela do `demo` igual à da 3.4 em todos os 90 campos comparados (exceto `run_id`).
+
+| # | Comando (`uv run --offline python -m credit_risk.main …`) | Exit | Resultado |
+|---|---|---:|---|
+| 1 | `prepare --input "data/raw/default of credit card clients.xls" --seed 42` | 0 | partições e manifesto |
+| 2 | `train --data-dir data --output-dir artifacts/model --seed 42` | 0 | baseline congelado |
+| 3 | `simulate --scenario all --seed 42` | 0 | lotes M1–M4 |
+| 4 | `make-invalid --input data/production/production.csv --output data/production/invalid.csv --seed 42` | 0 | lote inválido |
+| 5 | `tracking-check` | 0 | execução de verificação `FINISHED` |
+| 6 | `run-batch --scenario control` | 0 | M1 `FINISHED`, sem alertas, `observability_status=complete` |
+| 7 | `demo` | 0 | M1 NONE, M2 INFO, M3 WARNING (`LIMIT_BAL`, `PAY_AMT1`), M4 WARNING (−0,0560, sintético), inválido `FAILED` CRITICAL com exit 3; todos conferem |
+
+Exit codes adicionais: 5 no `run-batch` (pipeline concluído, tracking incompleto) e 1 no `demo` (algum lote diverge do esperado).
 
 ## Integração contínua (Quality Gate)
 
@@ -238,7 +254,9 @@ Cada execução também registra alertas INFO/WARNING/CRITICAL (critérios conge
 uv run --offline python -m credit_risk.main demo
 ```
 
-Roteiro de verificação visual na interface e resultado real em [docs/observability.md](docs/observability.md#demonstração-tarefa-34). Guia operacional: PENDENTE (tarefa 3.5).
+Roteiro de verificação visual na interface e resultado real em [docs/observability.md](docs/observability.md#demonstração-tarefa-34). Catálogo de todas as métricas e tags (unidade, significado, limiar e ação) e limitações consolidadas no mesmo documento.
+
+**Guia operacional:** [docs/operations.md](docs/operations.md), com preparação, execução, interface, filtros para comparar execuções, ação por código de saída e por alerta, saúde local, limpeza e Quality Gate local. O teste `tests/unit/test_docs_commands.py` confere que todo comando `credit_risk.main` documentado no README, em `docs/observability.md` e em `docs/operations.md` é aceito pela CLI.
 
 ## Governança (LGPD) e causalidade
 
