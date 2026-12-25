@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) implementada: tarefas 3.1 (tracking MLflow local), 3.2 (execução instrumentada por lote), 3.3 (métricas, alertas e artefatos), 3.4 (demonstração) e 3.5 (guia operacional e fechamento). R3 — Observabilidade e Logs implementado, aguardando revisão (verificação visual da interface pendente). Evidências consolidadas neste README e em `docs/`.
+> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) implementada: tarefas 3.1 (tracking MLflow local), 3.2 (execução instrumentada por lote), 3.3 (métricas, alertas e artefatos), 3.4 (demonstração) e 3.5 (guia operacional e fechamento). R3 — Observabilidade e Logs implementado, aguardando revisão (verificação visual da interface pendente). Etapa 4 (governança e causalidade) em andamento: tarefa 4.1 (inventário e risco de identificação) implementada. Evidências consolidadas neste README e em `docs/`.
 
 ## Pré-requisitos
 
@@ -260,7 +260,13 @@ Roteiro de verificação visual na interface e resultado real em [docs/observabi
 
 ## Governança (LGPD) e causalidade
 
-PENDENTE (etapa 4).
+Em andamento (Etapa 4). Inventário de dados por coluna e por destino de armazenamento, finalidade, minimização e risco de identificação medido em [docs/governance.md](docs/governance.md):
+
+```bash
+uv run --offline python -m credit_risk.main privacy-risk
+```
+
+Mede, só com agregados, a unicidade dos registros para combinações de quase-identificadores (Q1: `SEX`, `EDUCATION`, `MARRIAGE`, `AGE`; Q2: Q1 + `LIMIT_BAL`; Q3: Q1 com faixas de idade). No dataset completo, 0,85% dos registros são únicos em Q1, 17,10% em Q2 e 0,08% em Q3; num lote de 3.000 linhas, 62,57% são únicos em Q2. Os indicadores não comprovam anonimização nem são probabilidades de reidentificação. Privacidade e base legal hipotética, disparidades por grupo e análise causal: PENDENTES (tarefas 4.2 a 4.4).
 
 ## Vídeo STAR
 

@@ -12,6 +12,12 @@ from credit_risk.data.eda import format_summary, run_eda
 from credit_risk.data.loader import RawSchemaError, read_batch_csv, read_raw_credit
 from credit_risk.data.prepare import MANIFEST_NAME, PARTITION_PATHS, prepare_datasets
 from credit_risk.data.split import DEFAULT_SEED
+from credit_risk.governance.privacy import (
+    PrivacyInputError,
+    read_input,
+    reidentification_risk,
+)
+from credit_risk.governance.privacy import write_report as write_privacy_report
 from credit_risk.modeling.predict import default_output_path, run_inference, write_predictions
 from credit_risk.modeling.train import (
     METADATA_FILE,
@@ -370,6 +376,29 @@ def _cmd_demo(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_privacy_risk(args: argparse.Namespace) -> int:
+    try:
+        results = reidentification_risk(read_input(args.input))
+    except PrivacyInputError as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    write_privacy_report(args.output, args.input, results)
+    print(f"Unicidade por quase-identificadores ({args.input.name}, só agregados):")
+    print(
+        f"{'conj.':5} {'classes':>8} {'k mín.':>6} {'únicos %':>9} "
+        f"{'k<5 %':>7} {'k<10 %':>7}  colunas"
+    )
+    for name, r in results.items():
+        print(
+            f"{name:5} {r['classes']:>8} {r['k_min']:>6} {r['unique_records_pct']:>9.2f} "
+            f"{r['records_in_classes_lt5_pct']:>7.2f} {r['records_in_classes_lt10_pct']:>7.2f}  "
+            + ", ".join(r["columns"])
+        )
+    print("Não comprova anonimização nem é probabilidade de reidentificação.")
+    print(f"Resumo salvo em {args.output}")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -617,6 +646,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="destino do resumo da demonstração",
     )
     demo.set_defaults(func=_cmd_demo)
+
+    privacy = commands.add_parser(
+        "privacy-risk",
+        help="unicidade de registros por quase-identificadores, só agregados (exit 2 entrada)",
+    )
+    privacy.add_argument(
+        "--input",
+        type=Path,
+        default=Path("data/raw/default of credit card clients.xls"),
+        help="dataset bruto (.xls) ou partição/lote CSV",
+    )
+    privacy.add_argument(
+        "--output",
+        type=Path,
+        default=Path("reports/governance/reidentification.json"),
+        help="destino do resumo agregado",
+    )
+    privacy.set_defaults(func=_cmd_privacy_risk)
     return parser
 
 
