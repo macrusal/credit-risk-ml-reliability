@@ -11,7 +11,10 @@ from credit_risk.main import build_parser
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = [
     ROOT / "README.md",
-    *(ROOT / "docs" / name for name in ("observability.md", "operations.md")),
+    *(
+        ROOT / "docs" / name
+        for name in ("observability.md", "operations.md", "governance.md", "causal-analysis.md")
+    ),
 ]
 SUBCOMMANDS = set(build_parser()._subparsers._group_actions[0].choices)  # noqa: SLF001
 # Linha de tabela "| 3 | `simulate --scenario all --seed 42` | ..." dos fluxos completos.

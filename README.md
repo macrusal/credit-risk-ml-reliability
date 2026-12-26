@@ -2,7 +2,7 @@
 
 Tech Challenge FIAP MLET — Fase 4. Sustentação de um modelo de risco de crédito: bloquear ingestão inválida (contratos de dados), detectar data drift e concept drift, observar o pipeline (logs e MLflow local) e documentar governança (LGPD) e causalidade.
 
-> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) implementada: tarefas 3.1 (tracking MLflow local), 3.2 (execução instrumentada por lote), 3.3 (métricas, alertas e artefatos), 3.4 (demonstração) e 3.5 (guia operacional e fechamento). R3 — Observabilidade e Logs implementado, aguardando revisão (verificação visual da interface pendente). Evidências consolidadas neste README e em `docs/`.
+> **Estado:** Etapas 0 (fundação), 1 (baseline e contratos) e 2 (drift) implementadas; CI Quality Gate ativo. Etapa 2: 2.1 (lotes simulados e controle), 2.2 (data drift em duas features) 2.3 (concept drift com rótulos sintéticos) 2.4 (PSI/KS e métricas do modelo congelado), 2.5 (relatórios Evidently) e 2.6 (sensibilidade à seed e fechamento) implementadas. R2 — Detecção de Drift implementado, aguardando revisão. R1 — Validação de Dados implementado, aguardando revisão; nenhum critério marcado como verificado. Etapa 3 (observabilidade) implementada: tarefas 3.1 (tracking MLflow local), 3.2 (execução instrumentada por lote), 3.3 (métricas, alertas e artefatos), 3.4 (demonstração) e 3.5 (guia operacional e fechamento). R3 — Observabilidade e Logs implementado, aguardando revisão (verificação visual da interface pendente). Etapa 4 (governança e causalidade) implementada: tarefas 4.1 (inventário e risco de identificação), 4.2 (privacidade, base legal hipotética, retenção e acesso), 4.3 (disparidades por grupo), 4.4 (análise causal) e 4.5 (consolidação) implementadas. R4 — Governança implementado, aguardando revisão (paráfrases legais pendentes de revisão). Evidências consolidadas neste README e em `docs/`.
 
 ## Pré-requisitos
 
@@ -76,6 +76,18 @@ Executado do zero em 2026-12-25 numa cópia isolada do projeto (`build/e2e-etapa
 | 7 | `demo` | 0 | M1 NONE, M2 INFO, M3 WARNING (`LIMIT_BAL`, `PAY_AMT1`), M4 WARNING (−0,0560, sintético), inválido `FAILED` CRITICAL com exit 3; todos conferem |
 
 Exit codes adicionais: 5 no `run-batch` (pipeline concluído, tracking incompleto) e 1 no `demo` (algum lote diverge do esperado).
+
+## Fluxo completo (Etapa 4)
+
+Executado do zero em 2026-12-26 numa cópia isolada do projeto (`build/e2e-etapa4/`, ambiente offline do `uv.lock`), a partir do dataset bruto: modelo, partições e os três relatórios de governança idênticos byte a byte aos do repositório.
+
+| # | Comando (`uv run --offline python -m credit_risk.main …`) | Exit | Resultado |
+|---|---|---:|---|
+| 1 | `prepare --input "data/raw/default of credit card clients.xls" --seed 42` | 0 | partições e manifesto |
+| 2 | `train --data-dir data --output-dir artifacts/model --seed 42` | 0 | baseline congelado |
+| 3 | `privacy-risk` | 0 | unicidade Q1 0,85%, Q2 17,10%, Q3 0,08% |
+| 4 | `fairness` | 0 | métricas por grupo com IC; `EDUCATION` com a maior disparidade |
+| 5 | `causal` | 0 | placebo e controle negativo 0; Δ escore +0,0047 com δ = 0,30 |
 
 ## Integração contínua (Quality Gate)
 
@@ -260,7 +272,85 @@ Roteiro de verificação visual na interface e resultado real em [docs/observabi
 
 ## Governança (LGPD) e causalidade
 
-PENDENTE (etapa 4).
+Fonte consolidada do R4; detalhes, evidências e limitações em [docs/governance.md](docs/governance.md) e [docs/causal-analysis.md](docs/causal-analysis.md). **Não é parecer jurídico nem afirmação de conformidade**: as medidas para o cenário hipotético são propostas de governança, sujeitas a revisão humana.
+
+### Finalidade e contextos
+
+- **Atividade acadêmica (este repositório):** dataset público UCI 350 (Taiwan, 2005, CC BY 4.0) usado para demonstrar validação, drift, observabilidade e governança. Não há decisão sobre pessoas. A origem estrangeira e a disponibilidade pública **não** são tratadas como anonimização nem como exclusão automática da LGPD.
+- **Cenário hipotético de uma fintech brasileira:** o mesmo pipeline apoiando decisão de crédito, usado para discutir base legal, direitos, retenção e vieses.
+
+Finalidade do tratamento: estimar o risco de inadimplência no mês seguinte e sustentar o modelo. Nenhum outro uso.
+
+### Inventário, dados pessoais e minimização
+
+| Colunas | Categoria | No modelo | Tratamento |
+|---|---|---|---|
+| `ID` | identificador | não | só controle de duplicidade e vínculo da previsão; nunca em logs, MLflow ou relatórios (testado) |
+| `SEX`, `AGE`, `MARRIAGE` | atributos com risco de discriminação | **não** | mantidos nos dados só para auditoria por grupo |
+| `EDUCATION` | atributo com risco de discriminação | **sim** | preditor; disparidade avaliada abaixo |
+| `LIMIT_BAL`, `BILL_AMT*`, `PAY_AMT*`, `PAY_*` | financeiros e comportamentais | sim | preditores; só agregados nas saídas |
+| `default` | alvo | alvo | treino, avaliação e desempenho |
+| `score`, `prediction` | dado inferido | — | só em `data/predictions/`, junto com o `ID` |
+
+Destinos com **dado individual**, todos locais e fora do Git: `data/raw/`, partições, lotes simulados e inválido, e arquivos de predição. Todo o resto (manifestos, modelo, `mlruns/`, `logs/`, `reports/`) é agregado. Risco de identificação medido, só com agregados:
+
+```bash
+uv run --offline python -m credit_risk.main privacy-risk
+```
+
+| Quase-identificadores | Registros únicos no dataset (30.000) | Num lote de 3.000 |
+|---|---:|---:|
+| Q1: `SEX`, `EDUCATION`, `MARRIAGE`, `AGE` | 0,85% | 5,53% |
+| Q2: Q1 + `LIMIT_BAL` | **17,10%** | **62,57%** |
+| Q3: Q1 com faixas de idade | 0,08% | 0,73% |
+
+Os indicadores não comprovam anonimização nem são probabilidades de reidentificação; mostram que os dados **não** devem ser tratados como anonimizados. Risco registrado: a EDA da Etapa 1 publica mínimo, máximo e células pequenas (até 1 registro); preservada, com a regra de supressão adotada para as saídas novas.
+
+### Base legal hipotética, direitos, retenção e acesso
+
+Referências conferidas no texto oficial do [Planalto (LGPD)](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm) e da [Lei 12.414/2011](https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12414.htm):
+
+- **Base legal candidata (fintech hipotética):** proteção do crédito, LGPD art. 7º, X. Acadêmico: art. 4º, II, b, com os arts. 7º e 11 aplicáveis; o enquadramento não é decidido aqui.
+- **Princípios (art. 6º):** cada um ligado a um controle e a um teste, inclusive **não discriminação** (IX); as lacunas ficam explícitas (sem explicação individual, sem canal do titular).
+- **Dados sensíveis (art. 5º, II):** sexo, idade e estado civil não estão na lista, mas são tratados como atributos protegidos. **Lei 12.414, art. 7º-A:** veda sexo na nota de crédito, se o tratamento estiver no âmbito dessa lei; o modelo já exclui `SEX`.
+- **Direitos e revisão (arts. 18 e 20):** o escore apoia, não decide sozinho; revisão humana com os dados, o `model_sha256` e o `batch_id`; critérios principais explicáveis pelo modelo linear.
+- **Retenção e descarte (arts. 15 e 16):** por destino, com gatilhos de término e prazo definido pelo controlador conforme a obrigação aplicável. No contexto acadêmico, os dados locais são eliminados após a avaliação.
+- **Acesso e segurança (arts. 37 e 46):** perfis propostos (ciência de dados, operação, auditoria de vieses com acesso exclusivo à cópia demográfica, encarregado); JSONL e MLflow como registro parcial das operações.
+
+**Privacy by Design e by Default** (padrões efetivos e testados): nada de dados, modelos, tracking ou logs no Git; tracking só local, com URI remota recusada; telemetria desligada; atributos demográficos fora do modelo; lote inválido bloqueado antes do modelo; logs e artefatos só agregados; HTML do Evidently só em lotes de 3.000 linhas ou mais; grupos com menos de 100 registros suprimidos. As 15 referências a testes de [docs/governance.md](docs/governance.md) são conferidas por `tests/unit/test_governance_evidence.py`.
+
+### Vieses
+
+```bash
+uv run --offline python -m credit_risk.main fairness
+```
+
+Modelo e limiar congelados na partição de avaliação (6.003 linhas); intervalos de 95% por bootstrap (1.000); grupos com menos de 100 registros suprimidos; métricas sem denominador suficiente ficam vazias.
+
+| Atributo (no modelo?) | Comparação | Positivos previstos | FPR | Leitura |
+|---|---|---|---|---|
+| `SEX` (não) | 1 − 2 | +0,015 [−0,002; 0,031] | +0,001 [−0,011; 0,014] | sem disparidade detectada |
+| `MARRIAGE` (não) | 1 − 2 | +0,011 [−0,006; 0,028] | 2 − 1: +0,004 [−0,008; 0,017] | sem disparidade detectada; calibração difere |
+| `AGE` (não) | 21–29 − 30–39 | +0,045 [0,026; 0,064] | +0,026 [0,010; 0,040] | disparidade via proxies |
+| `EDUCATION` (**sim**) | ensino médio − pós-graduação | +0,082 [0,058; 0,104] | +0,050 [0,029; 0,068] | maior disparidade |
+
+Excluir um atributo **não elimina a disparidade** (`AGE`). Diferenças entre grupos não provam discriminação nem sua ausência. Mitigações documentadas e **não aplicadas**, cada uma com custo: revisão humana perto do limiar, monitoramento por grupo a cada lote, retirar `EDUCATION`, reponderação no treino e limiares por grupo (este último pode ser vedado).
+
+### Análise causal
+
+```bash
+uv run --offline python -m credit_risk.main causal
+```
+
+- **Hipótese (DAG):** choque macroeconômico → renda e emprego → capacidade de pagamento → valores pagos, atrasos e faturas → inadimplência; demografia como confundidor. Renda, emprego e outras dívidas não existem no dataset, que é observacional e de um único período: **não identifica efeitos causais reais**.
+- **Experimento:** intervenção contrafactual nas **entradas do modelo congelado**, nos mesmos 6.001 registros do holdout: `PAY_AMT*` × 0,7, com desenho pré-registrado, bootstrap pareado, placebo (δ = 0) e controle negativo (`AGE`).
+- **Resultado:** placebo e controle negativo deram exatamente zero. O escore médio sobe 0,0047 [0,0045; 0,0048], e só 6 registros cruzam o limiar. O efeito é pequeno não por peso pequeno no modelo, mas porque os valores pagos são muito assimétricos: 30% a menos move pouco a entrada padronizada da maioria dos registros.
+- **Limites:** mede a resposta do modelo, não efeito sobre a inadimplência real; um choque real também moveria atrasos e faturas.
+
+### Pendências humanas
+
+- Revisão das paráfrases legais em [docs/governance.md](docs/governance.md) contra o texto oficial.
+- Decisão sobre mitigações de viés e sobre o enquadramento da atividade acadêmica.
 
 ## Vídeo STAR
 
