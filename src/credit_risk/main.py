@@ -9,13 +9,25 @@ from pathlib import Path
 import pandas as pd
 
 from credit_risk.data.eda import format_summary, run_eda
-from credit_risk.data.loader import RawSchemaError, read_batch_csv, read_raw_credit
+from credit_risk.data.loader import TARGET, RawSchemaError, read_batch_csv, read_raw_credit
 from credit_risk.data.prepare import MANIFEST_NAME, PARTITION_PATHS, prepare_datasets
 from credit_risk.data.split import DEFAULT_SEED
+from credit_risk.governance.causal import run_experiment
+from credit_risk.governance.causal import write_report as write_causal_report
+from credit_risk.governance.fairness import N_BOOTSTRAP, assess, write_outputs
+from credit_risk.governance.privacy import (
+    PrivacyInputError,
+    read_input,
+    reidentification_risk,
+)
+from credit_risk.governance.privacy import write_report as write_privacy_report
 from credit_risk.modeling.predict import default_output_path, run_inference, write_predictions
 from credit_risk.modeling.train import (
     METADATA_FILE,
     ModelLoadError,
+    load_model,
+    predict_scores,
+    read_model_metadata,
     save_model,
     train_baseline,
 )
@@ -48,9 +60,11 @@ from credit_risk.simulation.scenarios import (
     write_scenario,
 )
 from credit_risk.validation.contracts import (
+    INFERENCE,
     SCHEMAS,
     TRAINING,
     ContractViolationError,
+    assert_valid,
     validate_batch,
 )
 
@@ -370,6 +384,112 @@ def _cmd_demo(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_privacy_risk(args: argparse.Namespace) -> int:
+    try:
+        results = reidentification_risk(read_input(args.input))
+    except PrivacyInputError as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    write_privacy_report(args.output, args.input, results)
+    print(f"Unicidade por quase-identificadores ({args.input.name}, só agregados):")
+    print(
+        f"{'conj.':5} {'classes':>8} {'k mín.':>6} {'únicos %':>9} "
+        f"{'k<5 %':>7} {'k<10 %':>7}  colunas"
+    )
+    for name, r in results.items():
+        print(
+            f"{name:5} {r['classes']:>8} {r['k_min']:>6} {r['unique_records_pct']:>9.2f} "
+            f"{r['records_in_classes_lt5_pct']:>7.2f} {r['records_in_classes_lt10_pct']:>7.2f}  "
+            + ", ".join(r["columns"])
+        )
+    print("Não comprova anonimização nem é probabilidade de reidentificação.")
+    print(f"Resumo salvo em {args.output}")
+    return EXIT_OK
+
+
+def _fmt(value: float | None) -> str:
+    return "—" if value is None else f"{value:.3f}"
+
+
+def _cmd_fairness(args: argparse.Namespace) -> int:
+    path = args.data_dir / PARTITION_PATHS["evaluation"]
+    try:
+        df = read_batch_csv(path)
+    except CSV_READ_ERRORS as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    try:
+        assert_valid(df, TRAINING)
+        metadata = read_model_metadata(args.model_dir)
+        pipeline = load_model(args.model_dir)
+    except ContractViolationError as exc:
+        print(f"Avaliação bloqueada pelo contrato:\n{exc.report.summary()}", file=sys.stderr)
+        return EXIT_CONTRACT_VIOLATION
+    except ModelLoadError as exc:
+        print(f"Erro no modelo: {exc}", file=sys.stderr)
+        return EXIT_MODEL_ERROR
+    result = assess(df, predict_scores(pipeline, df), float(metadata["threshold"]), metadata,
+                    n_bootstrap=args.bootstrap, seed=args.seed)  # fmt: skip
+    write_outputs(result, args.output_dir, path, metadata)
+    print(f"Métricas por grupo ({path.name}, {result['rows']} linhas, limiar congelado "
+          f"{metadata['threshold']}, IC {result['config']['ci_level']:.0%} com "
+          f"{args.bootstrap} reamostragens):")  # fmt: skip
+    print(f"{'atributo':10} {'grupo':6} {'modelo':6} {'n':>5} {'inad.':>6} {'score':>6} "
+          f"{'positivos':>9} {'TPR':>6} {'FPR':>6} {'ROC-AUC':>7}")  # fmt: skip
+    for g in result["groups"]:
+        uses = "usa" if g["model_uses_attribute"] else "não"
+        if g["suppressed"]:
+            print(f"{g['attribute']:10} {g['group']:6} {uses:6} {g['n']:>5}  suprimido")
+            continue
+        print(f"{g['attribute']:10} {g['group']:6} {uses:6} {g['n']:>5} "
+              f"{_fmt(g['default_rate']):>6} {_fmt(g['mean_score']):>6} {_fmt(g['ppr']):>9} "
+              f"{_fmt(g['tpr']):>6} {_fmt(g['fpr']):>6} {_fmt(g['roc_auc']):>7}")  # fmt: skip
+    print("Disparidade (grupo de maior − grupo de menor valor pontual, par fixo no bootstrap):")
+    for d in result["disparities"]:
+        pair = f"{d['high_group']}−{d['low_group']}" if d["high_group"] else "—"
+        print(f"  {d['attribute']:10} {d['metric']:4} {pair:12} diferença {_fmt(d['difference'])} "
+              f"[{_fmt(d['difference_ci_low'])}, {_fmt(d['difference_ci_high'])}] "
+              f"razão {_fmt(d['ratio'])}")  # fmt: skip
+    print("Diferenças entre grupos não provam discriminação nem sua ausência.")
+    print(f"Resultados salvos em {args.output_dir}/")
+    return EXIT_OK
+
+
+def _cmd_causal(args: argparse.Namespace) -> int:
+    try:
+        df = read_batch_csv(args.input)
+    except CSV_READ_ERRORS as exc:
+        print(f"Erro de entrada: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
+    batch = df.drop(columns=[TARGET]) if TARGET in df.columns else df
+    try:
+        assert_valid(batch, INFERENCE)
+        metadata = read_model_metadata(args.model_dir)
+        pipeline = load_model(args.model_dir)
+        result = run_experiment(batch, lambda frame: predict_scores(pipeline, frame),
+                                float(metadata["threshold"]), n_bootstrap=args.bootstrap,
+                                seed=args.seed)  # fmt: skip
+    except ContractViolationError as exc:
+        print(f"Experimento bloqueado pelo contrato:\n{exc.report.summary()}", file=sys.stderr)
+        return EXIT_CONTRACT_VIOLATION
+    except ModelLoadError as exc:
+        print(f"Erro no modelo: {exc}", file=sys.stderr)
+        return EXIT_MODEL_ERROR
+    path = write_causal_report(result, args.output_dir, args.input, metadata["model_sha256"])
+    print(f"Intervenção nas entradas do modelo congelado ({args.input.name}, {result['rows']} "
+          f"linhas, limiar {metadata['threshold']}, IC 95% pareado com {args.bootstrap} "
+          f"reamostragens):")  # fmt: skip
+    for c in result["conditions"]:
+        print(f"  {c['condition']:20} δ={c['delta']:.2f} {','.join(c['columns'])[:28]:28} "
+              f"Δscore {c['mean_score_diff']:+.4f} [{c['mean_score_diff_ci_low']:+.4f}; "
+              f"{c['mean_score_diff_ci_high']:+.4f}]  Δpositivos {c['ppr_diff']:+.4f} "
+              f"[{c['ppr_diff_ci_low']:+.4f}; {c['ppr_diff_ci_high']:+.4f}]  "
+              f"0→1 {c['flips_to_positive']}  1→0 {c['flips_to_negative']}")  # fmt: skip
+    print("Efeito sobre a saída do modelo, não sobre a inadimplência real.")
+    print(f"Resultado salvo em {path}")
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="credit_risk")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -617,6 +737,67 @@ def build_parser() -> argparse.ArgumentParser:
         help="destino do resumo da demonstração",
     )
     demo.set_defaults(func=_cmd_demo)
+
+    privacy = commands.add_parser(
+        "privacy-risk",
+        help="unicidade de registros por quase-identificadores, só agregados (exit 2 entrada)",
+    )
+    privacy.add_argument(
+        "--input",
+        type=Path,
+        default=Path("data/raw/default of credit card clients.xls"),
+        help="dataset bruto (.xls) ou partição/lote CSV",
+    )
+    privacy.add_argument(
+        "--output",
+        type=Path,
+        default=Path("reports/governance/reidentification.json"),
+        help="destino do resumo agregado",
+    )
+    privacy.set_defaults(func=_cmd_privacy_risk)
+
+    fairness = commands.add_parser(
+        "fairness",
+        help="métricas por grupo do modelo congelado na avaliação, só agregados "
+        "(exit 2 entrada, 3 contrato, 4 modelo)",
+    )
+    fairness.add_argument(
+        "--data-dir", type=Path, default=Path("data"), help="raiz das partições gravadas"
+    )
+    fairness.add_argument(
+        "--model-dir", type=Path, default=Path("artifacts/model"), help="modelo e metadados"
+    )
+    fairness.add_argument(
+        "--output-dir", type=Path, default=Path("reports/governance"), help="destino"
+    )
+    fairness.add_argument(
+        "--bootstrap", type=int, default=N_BOOTSTRAP, help="reamostragens do bootstrap"
+    )
+    fairness.add_argument("--seed", type=int, default=42, help="seed do bootstrap")
+    fairness.set_defaults(func=_cmd_fairness)
+
+    causal = commands.add_parser(
+        "causal",
+        help="intervenção contrafactual em PAY_AMT* sobre o modelo congelado, só agregados "
+        "(exit 2 entrada, 3 contrato, 4 modelo)",
+    )
+    causal.add_argument(
+        "--input",
+        type=Path,
+        default=Path("data/production/production.csv"),
+        help="população do experimento",
+    )
+    causal.add_argument(
+        "--model-dir", type=Path, default=Path("artifacts/model"), help="modelo e metadados"
+    )
+    causal.add_argument(
+        "--output-dir", type=Path, default=Path("reports/governance"), help="destino"
+    )
+    causal.add_argument(
+        "--bootstrap", type=int, default=N_BOOTSTRAP, help="reamostragens do bootstrap pareado"
+    )
+    causal.add_argument("--seed", type=int, default=42, help="seed do bootstrap")
+    causal.set_defaults(func=_cmd_causal)
     return parser
 
 
