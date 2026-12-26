@@ -83,7 +83,8 @@ Holdout de produção, 6.001 registros, limiar 0,5. Escore médio sem intervenç
 - **Direção:** reduzir os valores pagos aumenta o risco atribuído pelo modelo em todos os níveis testados, e em praticamente todos os registros (o quantil de 5% da diferença individual é positivo; nenhum registro passa de positivo para negativo). A direção é coerente com a hipótese do DAG.
 - **Magnitude pequena:** com δ = 0,30, o escore médio sobe 0,0047 (≈ 2% relativo) e só **6 de 6.001** registros cruzam o limiar (+0,10 ponto percentual na proporção de positivos). Mesmo com δ = 0,50, são 10.
 - **Dose-resposta:** o efeito cresce com δ (0,0015, 0,0047, 0,0080), de forma menos que proporcional à redução.
-- **Implicação operacional:** mantidos os atrasos (`PAY_*`) e as faturas, o modelo é pouco sensível aos valores pagos; o sinal de risco está concentrado em outras entradas. É coerente com a Etapa 2, em que o drift em `PAY_AMT1` (M3) foi detectado sem perda de ROC-AUC. Um choque que só reduzisse pagamentos, sem atrasos, quase não mudaria as classificações; o monitoramento de drift em `PAY_AMT*` continua necessário porque o modelo não reagiria a ele.
+- **Por que o efeito é pequeno:** não é por peso pequeno no modelo: `PAY_AMT1` tem o 3º maior coeficiente padronizado entre as numéricas (−0,227; [drift.md](drift.md)). É porque os valores pagos são muito assimétricos: no treino, o desvio-padrão de `PAY_AMT1` é 18.140 e a mediana no holdout é 2.031, então reduzir 30% move a entrada padronizada só cerca de 0,03 desvio-padrão no registro mediano (0,09 na média). O padronizador linear faz a mesma redução relativa pesar muito mais para quem paga valores altos do que para a maioria (correção da leitura inicial, revisada na 4.5).
+- **Implicação operacional:** mantidos os atrasos (`PAY_*`) e as faturas, uma redução proporcional dos pagamentos quase não muda as classificações. É coerente com a Etapa 2, em que o drift em `PAY_AMT1` (M3) foi detectado sem perda de ROC-AUC. Por isso o monitoramento de drift em `PAY_AMT*` continua necessário: uma mudança relevante nos pagamentos pode passar sem efeito visível no escore.
 
 **O que os resultados não dizem:** que pagar menos causa inadimplência, quanto a inadimplência real mudaria num choque, ou que o modelo está correto ao atribuir esse peso a `PAY_AMT*`. São propriedades do modelo congelado, não do mundo.
 
@@ -91,7 +92,7 @@ Holdout de produção, 6.001 registros, limiar 0,5. Escore médio sem intervenç
 
 - A intervenção move só `PAY_AMT*`; um choque real também alteraria `PAY_*`, `BILL_AMT*` e possivelmente `LIMIT_BAL` (ver DAG). O efeito total de um choque seria outro.
 - Reduções proporcionais uniformes em todos os registros e meses; choques reais seriam heterogêneos.
-- O efeito medido depende da forma do modelo (regressão logística com padronização); outro modelo daria outra resposta.
+- O efeito medido depende da forma do modelo (regressão logística com padronização linear de valores muito assimétricos); outro modelo ou outra transformação daria outra resposta.
 - O bootstrap reflete a variação da população de registros, não a incerteza do modelo (que é fixo).
 - Placebo e controle negativo verificam a montagem; não validam a hipótese econômica.
 - Sem variação exógena nem variáveis de renda e emprego, nenhuma conclusão causal sobre inadimplência real é possível com este dataset.
@@ -100,5 +101,6 @@ Holdout de produção, 6.001 registros, limiar 0,5. Escore médio sem intervenç
 
 1. Não usar este experimento como evidência de efeito causal real; ele mede a sensibilidade do modelo.
 2. Avaliar cenários de choque que também movam `PAY_*` e `BILL_AMT*`, com intensidades definidas por especialistas de negócio, antes de qualquer uso em planejamento.
-3. Manter o monitoramento de drift em `PAY_AMT*` e de desempenho com rótulos reais, porque o modelo reage pouco a essa variável.
-4. Para identificar efeitos reais, seriam necessários dados com variação exógena (por exemplo, mudanças de política ou experimentos controlados), com aprovação ética e base legal (ver [governance.md](governance.md)).
+3. Manter o monitoramento de drift em `PAY_AMT*` e de desempenho com rótulos reais, porque reduções proporcionais nos pagamentos mudam pouco o escore.
+4. Avaliar uma transformação que reflita melhor a assimetria dos valores (por exemplo, logaritmo) num eventual novo modelo, com validação própria; o modelo congelado não é alterado.
+5. Para identificar efeitos reais, seriam necessários dados com variação exógena (por exemplo, mudanças de política ou experimentos controlados), com aprovação ética e base legal (ver [governance.md](governance.md)).
