@@ -72,7 +72,7 @@ Teste automatizado opcional: `CREDIT_RISK_UI_SMOKE=1 uv run --offline pytest tes
 
 - A proteção vale para o código do projeto. Quem rodar `mlflow` diretamente, sem as variáveis de telemetria, não está coberto por ela; por isso o comando do UI as inclui.
 - O teste de rede bloqueia sockets em Python (`connect`, `connect_ex`, `getaddrinfo`); não substitui um firewall nem cobre extensões em C que abram conexões por conta própria.
-- A interface web não foi verificada no navegador por mim: confirmar, com a aba Network das ferramentas do desenvolvedor, que só há requisições para `127.0.0.1`.
+- Os testes automatizados não cobrem o navegador: para confirmar que a interface só faz requisições para `127.0.0.1`, use a aba Network das ferramentas do desenvolvedor.
 - SQLite local atende a um usuário e a execuções sequenciais; não é um servidor de tracking para equipe.
 
 ## Execução instrumentada por lote (tarefa 3.2)
@@ -276,13 +276,13 @@ Exit 0. Os valores são os da 3.3 e estão fixados no teste com dados reais (`te
 6. Abrir os artefatos: no M3, `evidently/report.html` e `alerts.json`; no inválido, `validation_report.json` e `alerts.json`; em qualquer uma, `logs/pipeline.jsonl` (mesmo `run_id` em todas as linhas).
 7. Com a aba Network das ferramentas do desenvolvedor aberta, confirmar que só há requisições para `127.0.0.1`.
 
-Capturas de tela são evidência complementar; a evidência reproduzível é o comando `demo`, o resumo lido do backend e os testes.
+Capturas de tela são evidência complementar; a evidência reproduzível é o comando `demo`, o resumo lido do backend e os testes. **Verificação visual confirmada por Marcelo** em 2027-01-01 sobre a reprodução final (`demo-20270101T111343Z`): as capturas revisadas estão em [docs/evidence/](evidence/README.md#capturas-dos-dashboards).
 
 ### Limitações (3.4)
 
 - A demonstração reaproveita lotes simulados; não representa coortes temporais reais.
 - Cada execução do `demo` cria 5 novas execuções no `mlruns/`; o `demo_id` separa as demonstrações, mas o banco cresce.
-- A verificação visual da interface depende de confirmação humana.
+- A verificação visual da interface foi feita por Marcelo (2027-01-01); é revisão humana, não teste automatizado.
 
 ## Catálogo de métricas e tags (tarefa 3.5)
 
@@ -348,6 +348,6 @@ Todas as métricas e tags que o `run-batch` grava por execução, conferidas con
 - **Limiares.** Os de drift e ROC-AUC vêm da Etapa 2 e não foram recalibrados; `roc_auc_drop` não tem nível CRITICAL. O de disco (1 GB) é decisão operacional nova, não calibrada.
 - **Recursos e durações** dependem da máquina, variam entre execuções e não indicam latência de produção (ver limitações da 3.3).
 - **Telemetria.** Desligada pelo pacote (`DO_NOT_TRACK`, `MLFLOW_DISABLE_TELEMETRY`) e pelos comandos documentados da interface; isso não substitui controle de rede do sistema.
-- **Privacidade.** Artefatos só com agregados; o HTML do Evidently só em lotes ≥ 3.000 linhas, proteção conservadora e não garantia formal. Revisar antes de compartilhar.
+- **Privacidade.** Artefatos só com agregados; o HTML do Evidently só em lotes ≥ 3.000 linhas, proteção conservadora e não garantia formal. O HTML traz os extremos de cada feature numérica e histogramas com células pequenas ([docs/governance.md](governance.md#riscos-identificados-nos-artefatos-existentes)), por isso não é publicado. A interface mostra o caminho absoluto dos artefatos; revisar antes de compartilhar capturas.
 - **Registro incompleto.** Se o MLflow falha no meio, a execução pode ficar parcial ou `RUNNING`; o JSONL local é a fonte de verdade e o comando sai com 5.
-- **Verificação visual** da interface e legibilidade do HTML dependem de revisão humana.
+- **Verificação visual** da interface e legibilidade da tabela do Evidently: confirmadas por Marcelo (2027-01-01), por revisão humana; não são cobertas por teste automatizado.

@@ -1,0 +1,5 @@
+scenario,period,label_source,seeds,any_drift_rate,LIMIT_BAL_detection_rate,PAY_AMT1_detection_rate,both_targets_rate,other_features_rate,roc_auc_drop_rate,roc_auc_min,roc_auc_median,roc_auc_max
+control,M1,observado,20,0.0,0.0,0.0,0.0,0.0,0.0,0.7435,0.7672,0.7805
+data_drift_light,M2,observado,20,0.0,0.0,0.0,0.0,0.0,0.0,0.7542,0.7673,0.7837
+data_drift_strong,M3,observado,20,1.0,1.0,1.0,1.0,0.0,0.0,0.7579,0.7654,0.7739
+concept_drift,M4,sintético,20,0.0,0.0,0.0,0.0,0.0,0.25,0.6954,0.7131,0.7315

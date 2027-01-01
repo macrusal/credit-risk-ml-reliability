@@ -1,0 +1,73 @@
+{
+  "reference": {
+    "path": "data/reference/train.csv",
+    "rows": 17996,
+    "sha256": "157743851b321c24c48b8dc905144852e8f386d8e133b620370f92ccbf1772dc"
+  },
+  "model": {
+    "sha256": "818e85af9a2148f3b60d27601e0f1ca1a6b180e78c11b869702c0497afa6e84d",
+    "threshold": 0.5
+  },
+  "scenarios": {
+    "control": "a5a84be7557213f551294783a7437db8cd7f861034751bcfa5e6c07d5b0062c8",
+    "data_drift_light": "f4dcd7ddb27440552fafecb7a2dc5cd2711ec3718eba8aeaccb4abec03e594ba",
+    "data_drift_strong": "08e1981f57b86e7f260ccedc633415936a397eaa4c00abc8a322e567979f4e48",
+    "concept_drift": "6c645e35c9c873e1fda92d732fb70f38071fb09d1627b361d623d1a80a2924e3"
+  },
+  "parameters": {
+    "features": {
+      "numérica": [
+        "LIMIT_BAL",
+        "BILL_AMT1",
+        "BILL_AMT2",
+        "BILL_AMT3",
+        "BILL_AMT4",
+        "BILL_AMT5",
+        "BILL_AMT6",
+        "PAY_AMT1",
+        "PAY_AMT2",
+        "PAY_AMT3",
+        "PAY_AMT4",
+        "PAY_AMT5",
+        "PAY_AMT6"
+      ],
+      "categórica": [
+        "EDUCATION",
+        "PAY_0",
+        "PAY_2",
+        "PAY_3",
+        "PAY_4",
+        "PAY_5",
+        "PAY_6"
+      ]
+    },
+    "psi": {
+      "numeric_bins": "10 faixas pelos decis da referência, extremos abertos, limites repetidos unidos",
+      "categorical_bins": "uma faixa por categoria do domínio do contrato",
+      "epsilon": 0.0001,
+      "formula": "PSI = soma (a - e) * ln(a / e); proporção zero -> epsilon",
+      "levels": {
+        "estável": "< 0.1",
+        "moderado": "[0.1, 0.25)",
+        "significativo": ">= 0.25"
+      },
+      "note": "faixas heurísticas de mercado, não regra universal"
+    },
+    "ks": {
+      "test": "scipy.stats.ks_2samp, bilateral, só numéricas",
+      "multiple_testing": "Holm-Bonferroni por cenário",
+      "alpha": 0.05
+    },
+    "drift_rule": {
+      "numérica": "KS rejeita após Holm e PSI >= 0.1",
+      "categórica": "PSI >= 0.1"
+    }
+  },
+  "roc_auc_drop_indicator": "delta ROC-AUC <= -0.05 vs avaliação do baseline",
+  "versions": {
+    "scipy": "1.18.1",
+    "numpy": "2.5.5",
+    "pandas": "2.3.3",
+    "scikit-learn": "1.10.0"
+  }
+}
