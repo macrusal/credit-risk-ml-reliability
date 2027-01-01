@@ -30,7 +30,41 @@ Versões principais fixadas em `uv.lock` (143 pacotes): Python 3.12.2, pandas 2.
 
 > pandas está restrito a `<3`: evidently 0.7.23 importa uma API interna removida no pandas 3 (`ImportError: infer_dtype_from_object`).
 
-Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado ao fim da Etapa 2 em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 273 passed, 18 skipped. Com o dataset local: 291 passed.
+Sem o dataset em `data/raw/` (ex.: clone novo), os testes que dependem do arquivo real são pulados com o motivo indicado e os demais passam. Validado na reprodução final (2027-01-01) em cópia limpa dos arquivos versionados, com ambiente recriado do `uv.lock`: 517 passed, 25 skipped (dataset ausente e testes opcionais da interface). Com o dataset: 540 passed, 2 skipped (testes opcionais da interface, que passam com `CREDIT_RISK_UI_SMOKE=1`). Os 10 warnings da suíte são avisos de depreciação de dependências (Evidently e Litestar), não do código do projeto.
+
+## Reprodução final (Etapas 1 a 4)
+
+Executada em 2027-01-01 numa cópia isolada só com os 97 arquivos versionados (`build/e2e-final/`), ambiente virtual novo criado offline do `uv.lock` e apenas o dataset bruto, sem reutilizar nenhum artefato gerado. Os 18 comandos terminaram com o código de saída esperado:
+
+| # | Comando (`uv run --offline python -m credit_risk.main …`) | Exit |
+|---|---|---:|
+| 1 | `eda --input "data/raw/default of credit card clients.xls"` | 0 |
+| 2 | `prepare --input "data/raw/default of credit card clients.xls" --seed 42` | 0 |
+| 3 | `validate --input data/reference/train.csv --contract training` | 0 |
+| 4 | `train --data-dir data --output-dir artifacts/model --seed 42` | 0 |
+| 5 | `make-invalid --input data/production/production.csv --output data/production/invalid.csv --seed 42` | 0 |
+| 6 | `predict --input data/production/invalid.csv --model-dir artifacts/model` | 3 (bloqueado, sem predições) |
+| 7 | `predict --input data/production/production.csv --model-dir artifacts/model` | 0 |
+| 8 | `simulate --scenario all --seed 42` | 0 |
+| 9 | `monitor --output-dir reports/drift` | 0 |
+| 10 | `report --output-dir reports/drift` | 0 |
+| 11 | `sensitivity --seeds 20` | 0 |
+| 12 | `tracking-check` | 0 |
+| 13 | `run-batch --scenario control` | 0 |
+| 14 | `run-batch --input data/production/invalid.csv` | 3 (rejeitado) |
+| 15 | `demo` | 0 |
+| 16 | `privacy-risk` | 0 |
+| 17 | `fairness` | 0 |
+| 18 | `causal` | 0 |
+
+Comparação com os artefatos do repositório local (modelo, partições, lotes, predições e relatórios de EDA, drift, sensibilidade e governança, 49 arquivos):
+
+- **43 idênticos byte a byte**, incluindo `baseline.joblib`, todas as partições e lotes, as predições e os relatórios de governança.
+- **2 diferem só em `created_at`** (`artifacts/model/metadata.json` e `data/split_manifest.json`), o horário da execução.
+- **4 HTML do Evidently idênticos após substituir os 42 identificadores aleatórios** que a biblioteca gera em cada relatório (mesmo tamanho, mesma ordem).
+- **Resumo do `demo`** igual ao da tarefa 3.4 nos 90 campos comparados (exceto `run_id`).
+
+Quality Gate na cópia: `uv lock --offline --check` e `uv sync --offline --locked --dry-run` sem alterações, `ruff check` e `ruff format --check` sem apontamentos, `pytest -rs` com 540 passed e 2 skipped; os testes da interface com `CREDIT_RISK_UI_SMOKE=1` passaram (10), sem processo do MLflow restante.
 
 ## Fluxo completo (Etapa 1)
 
