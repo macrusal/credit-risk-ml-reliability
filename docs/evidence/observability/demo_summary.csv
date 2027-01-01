@@ -1,0 +1,6 @@
+role,batch_name,batch_id,run_id,mlflow_status,exit_code,expected_exit,pipeline_status,expected_pipeline_status,observability_status,alert_max_severity,alerts_critical,alerts_warning,alerts_info,drift_features,roc_auc,delta_roc_auc,label_source,matches_expected,demo_id
+normal,control,control-a5a84be75572,935ee3d328b944b296ffef224bb325d8,FINISHED,0,0,succeeded,succeeded,complete,NONE,0.0,0.0,0.0,,0.761,0.0023,observado,True,demo-20270101T111343Z
+baixa_intensidade,data_drift_light,data_drift_light-f4dcd7ddb274,ab2f2a3bc8af432a8df5fd742d46f5ad,FINISHED,0,0,succeeded,succeeded,complete,INFO,0.0,0.0,13.0,,0.7714,0.0127,observado,True,demo-20270101T111343Z
+data_drift,data_drift_strong,data_drift_strong-08e1981f57b8,517b138e8a9047679527cdc8857fd637,FINISHED,0,0,succeeded,succeeded,complete,WARNING,0.0,2.0,11.0,LIMIT_BAL;PAY_AMT1,0.7694,0.0107,observado,True,demo-20270101T111343Z
+concept_drift,concept_drift,concept_drift-6c645e35c9c8,6146a281d6ad4a898441eed77a6e5ced,FINISHED,0,0,succeeded,succeeded,complete,WARNING,0.0,1.0,0.0,,0.7027,-0.056,sintético,True,demo-20270101T111343Z
+invalido,invalid,invalid-434c813cc709,9d56829778174ae195df3f48afa70dd0,FAILED,3,3,rejected,rejected,complete,CRITICAL,1.0,0.0,0.0,,,,,True,demo-20270101T111343Z

@@ -15,6 +15,7 @@ DOCS = [
         ROOT / "docs" / name
         for name in ("observability.md", "operations.md", "governance.md", "causal-analysis.md")
     ),
+    ROOT / "docs" / "evidence" / "README.md",
 ]
 SUBCOMMANDS = set(build_parser()._subparsers._group_actions[0].choices)  # noqa: SLF001
 # Linha de tabela "| 3 | `simulate --scenario all --seed 42` | ..." dos fluxos completos.

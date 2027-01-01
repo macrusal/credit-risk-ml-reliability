@@ -1,0 +1,153 @@
+{
+  "input": "production.csv",
+  "input_sha256": "8824719623be91400dc5083dc78fa1af19f4faa67319b5f71f1f0d5e541b0482",
+  "model_sha256": "818e85af9a2148f3b60d27601e0f1ca1a6b180e78c11b869702c0497afa6e84d",
+  "rows": 6001,
+  "threshold": 0.5,
+  "conditions": [
+    {
+      "condition": "placebo",
+      "delta": 0.0,
+      "columns": [
+        "PAY_AMT1",
+        "PAY_AMT2",
+        "PAY_AMT3",
+        "PAY_AMT4",
+        "PAY_AMT5",
+        "PAY_AMT6"
+      ],
+      "mean_score_before": 0.219664,
+      "mean_score_after": 0.219664,
+      "mean_score_diff": 0.0,
+      "ppr_before": 0.109482,
+      "ppr_after": 0.109482,
+      "ppr_diff": 0.0,
+      "flips_to_positive": 0,
+      "flips_to_negative": 0,
+      "diff_q05": 0.0,
+      "diff_q50": 0.0,
+      "diff_q95": 0.0,
+      "mean_score_diff_ci_low": 0.0,
+      "mean_score_diff_ci_high": 0.0,
+      "ppr_diff_ci_low": 0.0,
+      "ppr_diff_ci_high": 0.0
+    },
+    {
+      "condition": "controle_negativo",
+      "delta": 0.3,
+      "columns": [
+        "AGE"
+      ],
+      "mean_score_before": 0.219664,
+      "mean_score_after": 0.219664,
+      "mean_score_diff": 0.0,
+      "ppr_before": 0.109482,
+      "ppr_after": 0.109482,
+      "ppr_diff": 0.0,
+      "flips_to_positive": 0,
+      "flips_to_negative": 0,
+      "diff_q05": 0.0,
+      "diff_q50": 0.0,
+      "diff_q95": 0.0,
+      "mean_score_diff_ci_low": 0.0,
+      "mean_score_diff_ci_high": 0.0,
+      "ppr_diff_ci_low": 0.0,
+      "ppr_diff_ci_high": 0.0
+    },
+    {
+      "condition": "principal",
+      "delta": 0.3,
+      "columns": [
+        "PAY_AMT1",
+        "PAY_AMT2",
+        "PAY_AMT3",
+        "PAY_AMT4",
+        "PAY_AMT5",
+        "PAY_AMT6"
+      ],
+      "mean_score_before": 0.219664,
+      "mean_score_after": 0.224331,
+      "mean_score_diff": 0.004667,
+      "ppr_before": 0.109482,
+      "ppr_after": 0.110482,
+      "ppr_diff": 0.001,
+      "flips_to_positive": 6,
+      "flips_to_negative": 0,
+      "diff_q05": 2.9e-05,
+      "diff_q50": 0.00285,
+      "diff_q95": 0.015454,
+      "mean_score_diff_ci_low": 0.004524,
+      "mean_score_diff_ci_high": 0.004796,
+      "ppr_diff_ci_low": 0.000333,
+      "ppr_diff_ci_high": 0.001833
+    },
+    {
+      "condition": "sensibilidade_0.10",
+      "delta": 0.1,
+      "columns": [
+        "PAY_AMT1",
+        "PAY_AMT2",
+        "PAY_AMT3",
+        "PAY_AMT4",
+        "PAY_AMT5",
+        "PAY_AMT6"
+      ],
+      "mean_score_before": 0.219664,
+      "mean_score_after": 0.221178,
+      "mean_score_diff": 0.001514,
+      "ppr_before": 0.109482,
+      "ppr_after": 0.109982,
+      "ppr_diff": 0.0005,
+      "flips_to_positive": 3,
+      "flips_to_negative": 0,
+      "diff_q05": 1e-05,
+      "diff_q50": 0.000945,
+      "diff_q95": 0.004912,
+      "mean_score_diff_ci_low": 0.001468,
+      "mean_score_diff_ci_high": 0.001554,
+      "ppr_diff_ci_low": 0.0,
+      "ppr_diff_ci_high": 0.001166
+    },
+    {
+      "condition": "sensibilidade_0.50",
+      "delta": 0.5,
+      "columns": [
+        "PAY_AMT1",
+        "PAY_AMT2",
+        "PAY_AMT3",
+        "PAY_AMT4",
+        "PAY_AMT5",
+        "PAY_AMT6"
+      ],
+      "mean_score_before": 0.219664,
+      "mean_score_after": 0.227673,
+      "mean_score_diff": 0.008008,
+      "ppr_before": 0.109482,
+      "ppr_after": 0.111148,
+      "ppr_diff": 0.001666,
+      "flips_to_positive": 10,
+      "flips_to_negative": 0,
+      "diff_q05": 4.9e-05,
+      "diff_q50": 0.004774,
+      "diff_q95": 0.027031,
+      "mean_score_diff_ci_low": 0.007761,
+      "mean_score_diff_ci_high": 0.008234,
+      "ppr_diff_ci_low": 0.000829,
+      "ppr_diff_ci_high": 0.002833
+    }
+  ],
+  "config": {
+    "primary_delta": 0.3,
+    "sensitivity_deltas": [
+      0.1,
+      0.5
+    ],
+    "negative_control_columns": [
+      "AGE"
+    ],
+    "n_bootstrap": 1000,
+    "seed": 42,
+    "ci_level": 0.95
+  },
+  "note": "Efeito de uma intervenção nas entradas sobre a saída do modelo congelado, nos mesmos registros; não identifica efeito causal sobre a inadimplência real."
+}

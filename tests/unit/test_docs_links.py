@@ -24,7 +24,7 @@ def versioned_docs() -> list[Path]:
     ignored = _ignored_docs()
     docs = [p for p in sorted((ROOT / "docs").glob("*.md"))
             if p.relative_to(ROOT).as_posix() not in ignored]  # fmt: skip
-    return [ROOT / "README.md", *docs]
+    return [ROOT / "README.md", *docs, ROOT / "docs" / "evidence" / "README.md"]
 
 
 def slug(heading: str) -> str:

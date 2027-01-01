@@ -1,0 +1,50 @@
+{
+  "scenario": "control",
+  "period": "M1",
+  "label_source": "observado",
+  "batch_sha256": "a5a84be7557213f551294783a7437db8cd7f861034751bcfa5e6c07d5b0062c8",
+  "metrics": {
+    "rows": 3000,
+    "positive_class": 1,
+    "threshold": 0.5,
+    "accuracy": 0.8237,
+    "precision": 0.7048,
+    "recall": 0.3519,
+    "f1": 0.4694,
+    "roc_auc": 0.761,
+    "average_precision": 0.5488,
+    "confusion_matrix": {
+      "tn": 2237,
+      "fp": 98,
+      "fn": 431,
+      "tp": 234
+    },
+    "observed_default_rate": 0.2217,
+    "predicted_default_rate": 0.1107
+  },
+  "baseline_evaluation": {
+    "roc_auc": 0.7587,
+    "average_precision": 0.5219,
+    "precision": 0.6714,
+    "recall": 0.3572,
+    "f1": 0.4663
+  },
+  "delta_vs_baseline": {
+    "roc_auc": 0.0023,
+    "average_precision": 0.0269,
+    "precision": 0.0334,
+    "recall": -0.0053,
+    "f1": 0.0031
+  },
+  "roc_auc_drop_indicator": false,
+  "segment": {
+    "rule": "BILL_AMT1 / LIMIT_BAL >= 0.8 e PAY_0 <= 0 (alavancados em dia; hipotético)",
+    "rows": 582,
+    "mean_score": 0.1406,
+    "default_rate": 0.1632,
+    "predicted_default_rate": 0.0,
+    "precision": 0.0,
+    "recall": 0.0
+  },
+  "drift_features": []
+}
