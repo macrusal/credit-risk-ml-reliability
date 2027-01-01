@@ -348,6 +348,6 @@ Todas as métricas e tags que o `run-batch` grava por execução, conferidas con
 - **Limiares.** Os de drift e ROC-AUC vêm da Etapa 2 e não foram recalibrados; `roc_auc_drop` não tem nível CRITICAL. O de disco (1 GB) é decisão operacional nova, não calibrada.
 - **Recursos e durações** dependem da máquina, variam entre execuções e não indicam latência de produção (ver limitações da 3.3).
 - **Telemetria.** Desligada pelo pacote (`DO_NOT_TRACK`, `MLFLOW_DISABLE_TELEMETRY`) e pelos comandos documentados da interface; isso não substitui controle de rede do sistema.
-- **Privacidade.** Artefatos só com agregados; o HTML do Evidently só em lotes ≥ 3.000 linhas, proteção conservadora e não garantia formal. Revisar antes de compartilhar.
+- **Privacidade.** Artefatos só com agregados; o HTML do Evidently só em lotes ≥ 3.000 linhas, proteção conservadora e não garantia formal. O HTML traz os extremos de cada feature numérica e histogramas com células pequenas ([docs/governance.md](governance.md#riscos-identificados-nos-artefatos-existentes)), por isso não é publicado. A interface mostra o caminho absoluto dos artefatos; revisar antes de compartilhar capturas.
 - **Registro incompleto.** Se o MLflow falha no meio, a execução pode ficar parcial ou `RUNNING`; o JSONL local é a fonte de verdade e o comando sai com 5.
 - **Verificação visual** da interface e legibilidade do HTML dependem de revisão humana.

@@ -1,0 +1,83 @@
+{
+  "input": "default of credit card clients.xls",
+  "input_sha256": "30c6be3abd8dcfd3e6096c828bad8c2f011238620f5369220bd60cfc82700933",
+  "age_bands": [
+    "21-29",
+    "30-39",
+    "40-49",
+    "50+"
+  ],
+  "quasi_identifiers": {
+    "Q1": [
+      "SEX",
+      "EDUCATION",
+      "MARRIAGE",
+      "AGE"
+    ],
+    "Q2": [
+      "SEX",
+      "EDUCATION",
+      "MARRIAGE",
+      "AGE",
+      "LIMIT_BAL"
+    ],
+    "Q3": [
+      "SEX",
+      "EDUCATION",
+      "MARRIAGE",
+      "AGE_BAND"
+    ]
+  },
+  "results": {
+    "Q1": {
+      "columns": [
+        "SEX",
+        "EDUCATION",
+        "MARRIAGE",
+        "AGE"
+      ],
+      "records": 30000,
+      "classes": 975,
+      "k_min": 1,
+      "k_median_per_record": 106.0,
+      "unique_records": 254,
+      "unique_records_pct": 0.85,
+      "records_in_classes_lt5_pct": 2.97,
+      "records_in_classes_lt10_pct": 4.8
+    },
+    "Q2": {
+      "columns": [
+        "SEX",
+        "EDUCATION",
+        "MARRIAGE",
+        "AGE",
+        "LIMIT_BAL"
+      ],
+      "records": 30000,
+      "classes": 10517,
+      "k_min": 1,
+      "k_median_per_record": 4.0,
+      "unique_records": 5130,
+      "unique_records_pct": 17.1,
+      "records_in_classes_lt5_pct": 50.12,
+      "records_in_classes_lt10_pct": 75.17
+    },
+    "Q3": {
+      "columns": [
+        "SEX",
+        "EDUCATION",
+        "MARRIAGE",
+        "AGE_BAND"
+      ],
+      "records": 30000,
+      "classes": 150,
+      "k_min": 1,
+      "k_median_per_record": 1062.0,
+      "unique_records": 25,
+      "unique_records_pct": 0.08,
+      "records_in_classes_lt5_pct": 0.32,
+      "records_in_classes_lt10_pct": 0.77
+    }
+  },
+  "note": "Indicadores de unicidade sobre os dados disponíveis; não comprovam anonimização nem representam probabilidades de reidentificação."
+}

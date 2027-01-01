@@ -46,7 +46,7 @@ Conferidos contra todos os pontos de gravação do código. Nada abaixo é versi
 | `artifacts/model/baseline.joblib` | `train` | pipeline ajustado: coeficientes, médias/desvios do padronizador, categorias | agregado (parâmetros) |
 | `artifacts/model/metadata.json` | `train` | features usadas e excluídas, hashes, métricas | agregado |
 | `reports/eda/eda_summary.json` | `eda` | contagens por categoria, quantis, **mínimo e máximo** | agregado, com ressalvas (abaixo) |
-| `reports/drift/` | `monitor`, `report`, `sensitivity` | PSI, KS, métricas, HTML Evidently de lotes de 3.000 linhas | agregado |
+| `reports/drift/` | `monitor`, `report`, `sensitivity` | PSI, KS, métricas, HTML Evidently de lotes de 3.000 linhas | agregado; HTML e `evidently.json` com ressalvas (abaixo) |
 | `mlruns/` | `tracking-check`, `run-batch`, `demo` | métricas, tags e artefatos por execução | agregado (testado sem IDs) |
 | `logs/pipeline.jsonl` | `run-batch`, `demo` | eventos com campos de lista fixa | agregado (testado sem IDs) |
 | `reports/observability/` | `demo` | resumo da demonstração | agregado |
@@ -100,7 +100,7 @@ Em todas as bases a menor classe tem 1 registro. Leitura:
 
 - **EDA (`reports/eda/eda_summary.json`, Etapa 1).** Grava mínimo e máximo de cada variável numérica, que são valores de registros individuais (os extremos), e contagens por categoria com células pequenas, como `EDUCATION=0` com 14 registros e `PAY_2=8` com **1 registro**. Parte dessas contagens também aparece em [dataset.md](dataset.md) (por exemplo, `EDUCATION` = 0 com 14 linhas e `PAY_6` = 8 com 2). Para um dataset público de pesquisa o impacto é baixo, mas no cenário hipotético seria divulgação de célula pequena. A Etapa 1 foi preservada; a regra proposta (supressão de células pequenas e quantis em vez de extremos) entra no plano de privacidade da 4.2.
 - **Arquivos de predição** vinculam `score` e `prediction` ao `ID`, como descrito acima.
-- **HTML do Evidently** agrega por faixas de índice; por isso só é anexado no MLflow para lotes com pelo menos 3.000 linhas (Etapa 3).
+- **HTML do Evidently (e snapshot `evidently.json`):** agregado, com ressalvas. Não tem `ID` nem valores por registro, mas traz o **mínimo e o máximo exatos** de cada feature numérica (os extremos, como na EDA) e histogramas com **células pequenas** (no M1, 200 barras com 1 a 9 registros). Só é anexado no MLflow para lotes com pelo menos 3.000 linhas (Etapa 3), o que não elimina essas células. A geração local foi mantida; **não publicar esses arquivos é uma decisão deliberada de governança** (tarefa 5.2), e as evidências publicadas em [docs/evidence/](evidence/README.md) usam só as tabelas agregadas por feature.
 
 ## Limitações (4.1)
 
