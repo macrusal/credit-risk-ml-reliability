@@ -276,13 +276,13 @@ Exit 0. Os valores são os da 3.3 e estão fixados no teste com dados reais (`te
 6. Abrir os artefatos: no M3, `evidently/report.html` e `alerts.json`; no inválido, `validation_report.json` e `alerts.json`; em qualquer uma, `logs/pipeline.jsonl` (mesmo `run_id` em todas as linhas).
 7. Com a aba Network das ferramentas do desenvolvedor aberta, confirmar que só há requisições para `127.0.0.1`.
 
-Capturas de tela são evidência complementar; a evidência reproduzível é o comando `demo`, o resumo lido do backend e os testes.
+Capturas de tela são evidência complementar; a evidência reproduzível é o comando `demo`, o resumo lido do backend e os testes. **Verificação visual confirmada por Marcelo** em 2027-01-01 sobre a reprodução final (`demo-20270101T111343Z`): as capturas revisadas estão em [docs/evidence/](evidence/README.md#capturas-dos-dashboards).
 
 ### Limitações (3.4)
 
 - A demonstração reaproveita lotes simulados; não representa coortes temporais reais.
 - Cada execução do `demo` cria 5 novas execuções no `mlruns/`; o `demo_id` separa as demonstrações, mas o banco cresce.
-- A verificação visual da interface depende de confirmação humana.
+- A verificação visual da interface foi feita por Marcelo (2027-01-01); é revisão humana, não teste automatizado.
 
 ## Catálogo de métricas e tags (tarefa 3.5)
 
@@ -350,4 +350,4 @@ Todas as métricas e tags que o `run-batch` grava por execução, conferidas con
 - **Telemetria.** Desligada pelo pacote (`DO_NOT_TRACK`, `MLFLOW_DISABLE_TELEMETRY`) e pelos comandos documentados da interface; isso não substitui controle de rede do sistema.
 - **Privacidade.** Artefatos só com agregados; o HTML do Evidently só em lotes ≥ 3.000 linhas, proteção conservadora e não garantia formal. O HTML traz os extremos de cada feature numérica e histogramas com células pequenas ([docs/governance.md](governance.md#riscos-identificados-nos-artefatos-existentes)), por isso não é publicado. A interface mostra o caminho absoluto dos artefatos; revisar antes de compartilhar capturas.
 - **Registro incompleto.** Se o MLflow falha no meio, a execução pode ficar parcial ou `RUNNING`; o JSONL local é a fonte de verdade e o comando sai com 5.
-- **Verificação visual** da interface e legibilidade do HTML dependem de revisão humana.
+- **Verificação visual** da interface e legibilidade da tabela do Evidently: confirmadas por Marcelo (2027-01-01), por revisão humana; não são cobertas por teste automatizado.

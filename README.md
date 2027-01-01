@@ -165,6 +165,11 @@ O M3 tem data drift nas duas features alteradas sem queda de desempenho; o M4 n�
 
 **Evidently:** um relatório `DataDriftPreset` por cenário, com PSI e limite 0,10 nas 20 features do modelo. Aponta `LIMIT_BAL` (PSI 0,111) no M3 e nada nos demais. **Não** aponta `PAY_AMT1` (PSI 0,016 contra 0,142), porque usa faixas de largura igual, pouco sensíveis a distribuições muito assimétricas; a decisão de drift continua sendo a regra acima. Os HTML são gerados localmente e **não são publicados** (ver [Evidências](#-evidências-e-dashboards)). Telemetria desligada (`DO_NOT_TRACK=1`) e verificada por teste. Detalhes em [docs/drift.md](docs/drift.md#relatórios-evidently-tarefa-25).
 
+<p align="center">
+  <img src="docs/evidence/img/evidently-m3-drift.png" alt="Tabela-resumo de drift do Evidently no cenário M3 (data_drift_strong)" width="100%">
+</p>
+<p align="center"><sub><b>Evidently, M3 (<code>data_drift_strong</code>).</b> Tabela-resumo do relatório local: drift em 1 de 20 features (5%), só <code>LIMIT_BAL</code> (PSI 0,111026). A decisão do projeto é a regra combinada (KS com Holm <b>e</b> PSI ≥ 0,10 pelos decis da referência), que aponta também <code>PAY_AMT1</code>.</sub></p>
+
 **Sensibilidade à seed (1 a 20):** M1 sem drift em nenhuma seed; M2 sem detecção; M3 com `LIMIT_BAL` e `PAY_AMT1` detectadas em 20 de 20, sem outras features; M4 com ROC-AUC abaixo do M1 da mesma seed em todas as 20 (queda mediana de 0,051), mas o indicador fixo de 0,05 só dispara em 5 de 20: **o resultado da seed 42 é mais favorável que o típico**. Detalhes em [docs/drift.md](docs/drift.md#sensibilidade-à-seed-tarefa-26).
 
 ## 🔭 R3 — Observabilidade e alertas
@@ -187,6 +192,32 @@ Cada execução de `run-batch` registra:
 | inválido | `FAILED` | CRITICAL | violação de contrato; nenhuma métrica de inferência, drift ou desempenho | 3 |
 
 O comando `demo` executa os cinco lotes, agrupa as execuções pela tag `demo_id`, lê o resumo de volta do backend e sai com 0 se cada lote tiver o resultado técnico esperado. Matriz de alertas, métricas e artefatos em [docs/observability.md](docs/observability.md#métricas-alertas-e-artefatos-tarefa-33); catálogo de métricas e tags (unidade, significado, limiar e ação), roteiro de verificação visual e limitações no mesmo documento. **Guia operacional** (interface, filtros para comparar execuções, ação por código de saída e por alerta, limpeza): [docs/operations.md](docs/operations.md).
+
+**Interface do MLflow** (reprodução final, `demo-20270101T111343Z`, servida em `127.0.0.1`):
+
+<p align="center">
+  <img src="docs/evidence/img/mlflow-demo-runs.png" alt="Lista das 5 execuções da demonstração no MLflow, filtradas pela tag demo_id" width="100%">
+</p>
+<p align="center"><sub><b>Execuções da demonstração</b>, filtradas por <code>tags.demo_id</code>: 4 concluídas (<code>FINISHED</code>) e o lote inválido com a falha esperada (<code>FAILED</code>), bloqueado pelo contrato de dados.</sub></p>
+
+<p align="center">
+  <img src="docs/evidence/img/mlflow-runs-comparison.png" alt="Comparação das 5 execuções da demonstração no MLflow" width="100%">
+</p>
+<p align="center"><sub><b>Comparação dos 5 cenários</b> (Compare): <code>features_with_drift</code>, <code>roc_auc</code>, <code>delta_roc_auc</code>, <code>max_psi</code> e <code>alert_max_level</code>. O lote inválido não tem métricas de drift nem de desempenho: <b>valores ausentes não são zero</b>.</sub></p>
+
+<details>
+<summary><b>Métricas do M4 e alertas do M3</b></summary>
+<br>
+<p align="center">
+  <img src="docs/evidence/img/mlflow-run-metrics.png" alt="Métricas da execução do cenário M4 (concept drift simulado) no MLflow" width="100%">
+</p>
+<p align="center"><sub><b>Métricas do M4, concept drift simulado</b> (rótulos sintéticos): <code>roc_auc</code> 0,7027, <code>delta_roc_auc</code> −0,0560 e <code>roc_auc_drop_indicator</code> = 1. A interface arredonda os valores exibidos; os valores de referência, com 4 casas, estão em <code>docs/evidence/</code>.</sub></p>
+<p align="center">
+  <img src="docs/evidence/img/mlflow-run-alerts.png" alt="Alertas da execução do cenário M3 (data drift forte) no MLflow" width="100%">
+</p>
+<p align="center"><sub><b>Alertas do M3, data drift forte:</b> <code>alerts_info</code> 11, <code>alerts_warning</code> 2, <code>alerts_critical</code> 0 e <code>alert_max_level</code> 2 (WARNING). Critérios congelados do R2; os alertas não mudam o código de saída.</sub></p>
+<p align="center"><sub>As duas capturas são de cenários diferentes de propósito: o M4 mostra a queda de desempenho sem drift em X, e o M3, drift em X sem queda de desempenho.</sub></p>
+</details>
 
 ## 📜 R4 — Governança, privacidade, vieses e causalidade
 
@@ -274,15 +305,15 @@ Mitigações documentadas e **não aplicadas** (o modelo congelado não é retre
 
 A pasta [docs/evidence/](docs/evidence/README.md) traz uma seleção revisada dos relatórios da reprodução final. Todos são agregados e têm a estrutura conferida por `tests/unit/test_evidence.py`. O [README das evidências](docs/evidence/README.md) explica a finalidade, a origem, o comando e as limitações de cada arquivo.
 
-| Requisito | Evidências |
-| :--- | :--- |
-| R2 | resumo por cenário, estatísticas por feature, métricas do modelo, tabelas do Evidently (valores e limites) e sensibilidade em 20 seeds |
-| R3 | resumo das 5 execuções da demonstração (`demo_summary`) |
-| R4 | risco de identificação, métricas por grupo e efeito causal |
+| Requisito | Arquivos | Capturas |
+| :--- | :--- | :--- |
+| R2 | resumo por cenário, estatísticas por feature, métricas do modelo, tabelas do Evidently (valores e limites) e sensibilidade em 20 seeds | [tabela de drift do Evidently no M3](#-r2--detecção-de-drift) |
+| R3 | resumo das 5 execuções da demonstração (`demo_summary`) | [execuções, comparação, métricas e alertas no MLflow](#-r3--observabilidade-e-alertas) |
+| R4 | risco de identificação, métricas por grupo e efeito causal | — |
+
+**Capturas:** 5 imagens em `docs/evidence/img/`, revisadas e aprovadas pelo autor (sem caminhos, usuário do sistema, aba de artefatos, tooltips ou dados individuais visíveis). A mesma revisão registrou a legibilidade da tabela do Evidently e o funcionamento visual da interface do MLflow. São evidência complementar: a reproduzível são os comandos, os arquivos e os testes. Para abrir os dashboards localmente, use o guia em [docs/operations.md](docs/operations.md).
 
 **Fora da publicação, por decisão de governança:** os HTML e snapshots do Evidently (extremos exatos e histogramas com células pequenas), a EDA, lotes, partições, predições, modelo, `mlruns/` e logs. Todos continuam sendo gerados localmente pelos comandos abaixo.
-
-**Dashboards:** as capturas revisadas da interface do MLflow e da tabela de drift do Evidently ficam em `docs/evidence/img/` depois da revisão humana. *Ainda não há capturas publicadas.* Para ver os dashboards localmente, use o guia em [docs/operations.md](docs/operations.md).
 
 ## 🚀 Instalação e execução
 
@@ -417,8 +448,8 @@ As contagens de testes do CI não estão registradas aqui; consulte os logs de c
 | Req. | Peso | Implementação | Testes principais | Documentação | Evidência | Estado |
 | :--- | ---: | :--- | :--- | :--- | :--- | :--- |
 | R1 Validação de dados | 25% | `data/`, `validation/contracts.py`, `modeling/`; `prepare`, `validate`, `train`, `make-invalid`, `predict` | contratos (regras e casos inválidos), bloqueio com mocks, dataset real | [dataset](docs/dataset.md), [contratos](docs/contracts.md), [modelo](docs/model.md) | fluxo completo; exit 3 no lote inválido | implementado, aguardando revisão |
-| R2 Detecção de drift | 25% | `simulation/`, `monitoring/drift.py`, `evidently_report.py`, `sensitivity.py`; `simulate`, `monitor`, `report`, `sensitivity` | cenários, PSI/KS, Evidently, seeds | [drift](docs/drift.md) | `docs/evidence/drift/` | implementado, aguardando revisão; legibilidade do HTML pendente de confirmação humana |
-| R3 Observabilidade e logs | 20% | `monitoring/tracking.py`, `observability.py`, `alerts.py`, `health.py`, `demo.py`; `tracking-check`, `run-batch`, `demo` | tracking, alertas, logs sem IDs, interface (opcional) | [observabilidade](docs/observability.md), [operação](docs/operations.md) | `docs/evidence/observability/`; capturas pendentes | implementado, aguardando revisão; verificação visual da interface pendente |
+| R2 Detecção de drift | 25% | `simulation/`, `monitoring/drift.py`, `evidently_report.py`, `sensitivity.py`; `simulate`, `monitor`, `report`, `sensitivity` | cenários, PSI/KS, Evidently, seeds | [drift](docs/drift.md) | `docs/evidence/drift/`; captura do Evidently (M3) | implementado, aguardando revisão; legibilidade da tabela do Evidently confirmada pelo autor |
+| R3 Observabilidade e logs | 20% | `monitoring/tracking.py`, `observability.py`, `alerts.py`, `health.py`, `demo.py`; `tracking-check`, `run-batch`, `demo` | tracking, alertas, logs sem IDs, interface (opcional) | [observabilidade](docs/observability.md), [operação](docs/operations.md) | `docs/evidence/observability/`; 4 capturas do MLflow | implementado, aguardando revisão; verificação visual da interface confirmada pelo autor |
 | R4 Governança e causalidade | 15% | `governance/privacy.py`, `fairness.py`, `causal.py`; `privacy-risk`, `fairness`, `causal` | privacidade, fairness, causal, evidências de governança | [governança](docs/governance.md), [causalidade](docs/causal-analysis.md) | `docs/evidence/governance/` | implementado, aguardando revisão; paráfrases legais pendentes de revisão |
 | R5 Vídeo STAR | 15% | — | — | [vídeo](#-vídeo-de-apresentação) | — | pendente |
 

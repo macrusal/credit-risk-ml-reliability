@@ -45,7 +45,7 @@ Os relatórios `reports/drift/<cenário>/evidently.html` continuam sendo gerados
 - o **mínimo e o máximo exatos** de cada feature numérica, na referência e no lote, que são valores de registros individuais (os extremos);
 - **histogramas com células pequenas**: no relatório do M1, 200 barras com 1 a 9 registros e 326 com 1 a 99, o que contraria a regra de supressão abaixo de 100.
 
-O mesmo vale para o snapshot `evidently.json`. No lugar deles entram os CSV acima (valores e limites por feature) e capturas revisadas da tabela de drift, sem tooltips abertos.
+O mesmo vale para o snapshot `evidently.json`. No lugar deles entram os CSV acima (valores e limites por feature) e a [captura revisada da tabela de drift](#capturas-dos-dashboards), sem tooltips abertos nem detalhes expandidos.
 
 ## Observabilidade (R3)
 
@@ -65,6 +65,18 @@ O mesmo vale para o snapshot `evidently.json`. No lugar deles entram os CSV acim
 
 ## Capturas dos dashboards
 
-Pasta `img/`, com nomes `mlflow-*.png` e `evidently-*.png`. As capturas são feitas e revisadas por Marcelo e só entram aqui depois de conferidas: sem caminhos absolutos, nome de usuário do sistema, barra de endereço, aba de artefatos do MLflow ou tooltips com valores. Cada imagem publicada precisa estar listada nesta seção (conferido por teste).
+Capturas da reprodução final (`demo-20270101T111343Z` e relatório do M3), feitas em 2027-01-01 com a interface do MLflow em `127.0.0.1` e o HTML do Evidently aberto localmente. Marcelo revisou cada imagem e a aprovou para publicação: sem caminhos absolutos, nome de usuário do sistema, barra de endereço, aba de artefatos do MLflow, tooltips com valores, dados individuais ou segredos visíveis. Essa revisão também registrou a **legibilidade da tabela de drift do Evidently (R2)** e o **funcionamento visual da interface do MLflow (R3)**.
 
-*Nenhuma captura publicada até o momento.*
+| Arquivo | Requisito | O que mostra | Leitura e limitações |
+|---|---|---|---|
+| [`img/evidently-m3-drift.png`](img/evidently-m3-drift.png) | R2 | tabela-resumo de drift do Evidently no M3 (`data_drift_strong`), sem detalhes expandidos: drift em 1 de 20 features (5%), `LIMIT_BAL` com PSI 0,111026 | o Evidently aponta só `LIMIT_BAL`; a decisão de drift do projeto é a regra combinada (KS com Holm **e** PSI ≥ 0,10 pelos decis da referência), que aponta também `PAY_AMT1` ([docs/drift.md](../drift.md#relatórios-evidently-tarefa-25)) |
+| [`img/mlflow-demo-runs.png`](img/mlflow-demo-runs.png) | R3 | as 5 execuções da demonstração, filtradas pela tag `demo_id` | 4 concluídas (`FINISHED`) e o lote inválido com a falha esperada (`FAILED`), bloqueado pelo contrato de dados; o `demo_summary.csv` traz os mesmos resultados lidos do backend |
+| [`img/mlflow-runs-comparison.png`](img/mlflow-runs-comparison.png) | R3 | comparação dos 5 cenários no **Compare** do MLflow: `features_with_drift`, `roc_auc`, `delta_roc_auc`, `max_psi` e `alert_max_level` | o lote inválido não tem métricas de drift nem de desempenho: **valores ausentes não são zero** |
+| [`img/mlflow-run-metrics.png`](img/mlflow-run-metrics.png) | R3 | métricas do **M4, concept drift simulado**: `roc_auc` 0,7027, `delta_roc_auc` −0,0560, `roc_auc_drop_indicator` = 1 | rótulos sintéticos; o indicador dispara com a seed 42, mas só em 5 de 20 seeds; a interface arredonda os valores exibidos, e os de referência estão nos CSV e JSON desta pasta |
+| [`img/mlflow-run-alerts.png`](img/mlflow-run-alerts.png) | R3 | alertas do **M3, data drift forte**: `alerts_info` 11, `alerts_warning` 2, `alerts_critical` 0, `alert_max_level` 2 (WARNING) | os alertas seguem os critérios congelados do R2 e não mudam o código de saída |
+
+As capturas de métricas e de alertas são de cenários diferentes de propósito: o M4 mostra queda de desempenho sem drift em X, e o M3, drift em X sem queda de desempenho.
+
+**Arredondamento:** o MLflow guarda as métricas com precisão completa, e os gráficos e tabelas da interface exibem menos casas decimais. Os resumos publicados usam 4 casas (por exemplo, ROC-AUC 0,7694 no M3). Diferenças nas últimas casas entre a captura e os CSV são só de exibição.
+
+As capturas são evidência complementar: a evidência reproduzível são os comandos, os arquivos acima e os testes. A lista de imagens é fechada, e `tests/unit/test_evidence.py` confere o formato PNG, o tamanho (até 1 MB cada) e a ausência de metadados de texto, EXIF ou data. O conteúdo visual não é verificado por teste; depende da revisão humana descrita acima.

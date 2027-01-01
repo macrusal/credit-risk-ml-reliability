@@ -2,12 +2,14 @@
 
 Cada arquivo tem colunas ou chaves fixas. Campos por registro (ID, score, predição), caminhos
 locais, séries longas e grupos com menos de 100 registros são recusados. HTML do Evidently não é
-publicado (mínimos, máximos e células pequenas; ver docs/evidence/README.md).
+publicado (mínimos, máximos e células pequenas; ver docs/evidence/README.md). As capturas são só as
+aprovadas, em PNG sem metadados; o conteúdo visual foi revisado por Marcelo, não por teste.
 """
 
 import csv
 import json
 import re
+import struct
 from pathlib import Path
 
 import pytest
@@ -20,7 +22,16 @@ MAX_LIST = 50  # a maior lista legítima tem 20 itens (seeds); um lote tem 3.000
 RECORD_FIELDS = {"ID", "id", "score", "prediction", "index", "row_id"}
 LOCAL_PATH = re.compile(r"/Users/|/home/|[A-Za-z]:\\|file://")
 SECRET = re.compile(r"(?i)(api[_-]?key|token|password|secret)\s*[:=]")
-IMAGE = re.compile(r"img/(mlflow|evidently)-[a-z0-9-]+\.png")
+IMAGES = (
+    "img/evidently-m3-drift.png",
+    "img/mlflow-demo-runs.png",
+    "img/mlflow-run-alerts.png",
+    "img/mlflow-run-metrics.png",
+    "img/mlflow-runs-comparison.png",
+)  # capturas revisadas e aprovadas por Marcelo
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PNG_METADATA = {b"tEXt", b"iTXt", b"zTXt", b"eXIf", b"tIME"}
+MAX_IMAGE_BYTES = 1_000_000
 HEX32 = re.compile(r"[0-9a-f]{32}")
 DEMO_ID = re.compile(r"demo-\d{8}T\d{6}Z")
 
@@ -114,11 +125,35 @@ def _csv(name: str) -> list[dict[str, str]]:
         return list(csv.DictReader(f))
 
 
+def _png_chunks(data: bytes) -> list[bytes]:
+    chunks, i = [], len(PNG_SIGNATURE)
+    while i < len(data):
+        size, kind = struct.unpack(">I4s", data[i : i + 8])
+        chunks.append(kind)
+        i += 12 + size  # tamanho, tipo, dados e CRC
+    return chunks
+
+
 def test_only_listed_files_are_published() -> None:
-    allowed = {*DATA_FILES, "README.md"}
-    unexpected = [p for p in _published() if p not in allowed and not IMAGE.fullmatch(p)]
+    allowed = {*DATA_FILES, *IMAGES, "README.md"}
+    unexpected = [p for p in _published() if p not in allowed]
     assert unexpected == [], f"arquivos fora da lista aprovada: {unexpected}"
-    assert [f for f in DATA_FILES if not (EVIDENCE / f).is_file()] == []
+    assert [f for f in (*DATA_FILES, *IMAGES) if not (EVIDENCE / f).is_file()] == []
+
+
+@pytest.mark.parametrize("name", IMAGES)
+def test_images_are_small_png_without_metadata(name: str) -> None:
+    data = (EVIDENCE / name).read_bytes()
+    assert data.startswith(PNG_SIGNATURE)
+    assert len(data) <= MAX_IMAGE_BYTES
+    chunks = _png_chunks(data)
+    assert chunks[0] == b"IHDR" and chunks[-1] == b"IEND"
+    assert not set(chunks) & PNG_METADATA, "metadados de texto, EXIF ou data na imagem"
+
+
+@pytest.mark.parametrize("name", IMAGES)
+def test_images_are_shown_in_main_readme(name: str) -> None:
+    assert f"docs/evidence/{name}" in (ROOT / "README.md").read_text("utf-8")
 
 
 @pytest.mark.parametrize("name", sorted(CSV_COLUMNS))
