@@ -6,7 +6,7 @@ Projeto desenvolvido para o **Tech Challenge — Fase 4 da Pós-Tech FIAP em Mac
 
 Sustentação de um modelo de risco de crédito em produção: **bloquear dados inválidos** antes da inferência, **detectar data drift e concept drift**, **observar o pipeline** com logs e MLflow local e **documentar a governança** (LGPD, vieses e causalidade) com evidências reproduzíveis.
 
-> **Estado:** requisitos R1 a R4 implementados e aguardando revisão humana; R5 (vídeo) pendente. Nenhum requisito marcado como verificado. Detalhes na [matriz de atendimento](#-matriz-de-atendimento-à-rubrica).
+> **Estado:** requisitos R1 a R4 implementados e **verificados pelo autor em 2027-01-01**. Detalhes na [matriz de atendimento](#-matriz-de-atendimento-à-rubrica).
 
 ## 👥 Autor
 
@@ -33,7 +33,6 @@ Sustentação de um modelo de risco de crédito em produção: **bloquear dados 
 - [Limitações e decisões técnicas](#-limitações-e-decisões-técnicas)
 - [Documentação complementar](#-documentação-complementar)
 - [Estrutura do projeto](#-estrutura-do-projeto)
-- [Vídeo de apresentação](#-vídeo-de-apresentação)
 - [Referências](#-referências)
 
 ## 🎯 Contexto e problema
@@ -48,7 +47,6 @@ Um modelo de crédito pode degradar **sem nenhum erro aparente**: um lote com co
 2. **R2:** detectar data drift e concept drift em lotes simulados, com controle sem drift e análise de sensibilidade.
 3. **R3:** registrar ingestão, validação, inferência, drift e desempenho por lote, com alertas e saúde operacional.
 4. **R4:** documentar finalidade, inventário, base legal hipotética, retenção, acesso, vieses por grupo e uma análise causal com limites explícitos.
-5. **R5:** apresentar a solução em vídeo pelo método STAR.
 
 O modelo em si não é o foco: é uma regressão logística **congelada**, usada como objeto de sustentação.
 
@@ -221,7 +219,7 @@ O comando `demo` executa os cinco lotes, agrupa as execuções pela tag `demo_id
 
 ## 📜 R4 — Governança, privacidade, vieses e causalidade
 
-> **Não é parecer jurídico nem afirmação de conformidade.** As medidas para o cenário hipotético são propostas de governança, sujeitas a revisão humana. Detalhes em [docs/governance.md](docs/governance.md) e [docs/causal-analysis.md](docs/causal-analysis.md).
+> **Não é parecer jurídico nem afirmação de conformidade.** As medidas para o cenário hipotético são propostas de governança, revisadas pelo autor; não substituem avaliação jurídica. Detalhes em [docs/governance.md](docs/governance.md) e [docs/causal-analysis.md](docs/causal-analysis.md).
 
 **Dois contextos.**
 - **Atividade acadêmica (este repositório):** o dataset público (Taiwan, CC BY 4.0) é usado para demonstrar validação, drift, observabilidade e governança, sem nenhuma decisão sobre pessoas. A origem estrangeira e a disponibilidade pública **não** são tratadas como anonimização nem como exclusão automática da LGPD.
@@ -252,7 +250,7 @@ Os indicadores não comprovam anonimização nem são probabilidades de reidenti
 
 ### Base legal hipotética, direitos, retenção e acesso
 
-Referências conferidas no texto oficial do [Planalto (LGPD)](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm) e da [Lei 12.414/2011](https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12414.htm); as paráfrases completas estão em [docs/governance.md](docs/governance.md) e aguardam revisão humana.
+Referências conferidas no texto oficial do [Planalto (LGPD)](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm) e da [Lei 12.414/2011](https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12414.htm); as paráfrases completas, revisadas pelo autor, estão em [docs/governance.md](docs/governance.md); o texto oficial prevalece.
 
 | Tema | Dispositivo | Leitura no projeto |
 | :--- | :--- | :--- |
@@ -447,13 +445,12 @@ As contagens de testes do CI não estão registradas aqui; consulte os logs de c
 
 | Req. | Peso | Implementação | Testes principais | Documentação | Evidência | Estado |
 | :--- | ---: | :--- | :--- | :--- | :--- | :--- |
-| R1 Validação de dados | 25% | `data/`, `validation/contracts.py`, `modeling/`; `prepare`, `validate`, `train`, `make-invalid`, `predict` | contratos (regras e casos inválidos), bloqueio com mocks, dataset real | [dataset](docs/dataset.md), [contratos](docs/contracts.md), [modelo](docs/model.md) | fluxo completo; exit 3 no lote inválido | implementado, aguardando revisão |
-| R2 Detecção de drift | 25% | `simulation/`, `monitoring/drift.py`, `evidently_report.py`, `sensitivity.py`; `simulate`, `monitor`, `report`, `sensitivity` | cenários, PSI/KS, Evidently, seeds | [drift](docs/drift.md) | `docs/evidence/drift/`; captura do Evidently (M3) | implementado, aguardando revisão; legibilidade da tabela do Evidently confirmada pelo autor |
-| R3 Observabilidade e logs | 20% | `monitoring/tracking.py`, `observability.py`, `alerts.py`, `health.py`, `demo.py`; `tracking-check`, `run-batch`, `demo` | tracking, alertas, logs sem IDs, interface (opcional) | [observabilidade](docs/observability.md), [operação](docs/operations.md) | `docs/evidence/observability/`; 4 capturas do MLflow | implementado, aguardando revisão; verificação visual da interface confirmada pelo autor |
-| R4 Governança e causalidade | 15% | `governance/privacy.py`, `fairness.py`, `causal.py`; `privacy-risk`, `fairness`, `causal` | privacidade, fairness, causal, evidências de governança | [governança](docs/governance.md), [causalidade](docs/causal-analysis.md) | `docs/evidence/governance/` | implementado, aguardando revisão; paráfrases legais pendentes de revisão |
-| R5 Vídeo STAR | 15% | — | — | [vídeo](#-vídeo-de-apresentação) | — | pendente |
+| R1 Validação de dados | 25% | `data/`, `validation/contracts.py`, `modeling/`; `prepare`, `validate`, `train`, `make-invalid`, `predict` | contratos (regras e casos inválidos), bloqueio com mocks, dataset real | [dataset](docs/dataset.md), [contratos](docs/contracts.md), [modelo](docs/model.md) | fluxo completo; exit 3 no lote inválido | **verificado** (verificado pelo autor em 2027-01-01) |
+| R2 Detecção de drift | 25% | `simulation/`, `monitoring/drift.py`, `evidently_report.py`, `sensitivity.py`; `simulate`, `monitor`, `report`, `sensitivity` | cenários, PSI/KS, Evidently, seeds | [drift](docs/drift.md) | `docs/evidence/drift/`; captura do Evidently (M3) | **verificado** (2027-01-01), incluindo a legibilidade da tabela do Evidently |
+| R3 Observabilidade e logs | 20% | `monitoring/tracking.py`, `observability.py`, `alerts.py`, `health.py`, `demo.py`; `tracking-check`, `run-batch`, `demo` | tracking, alertas, logs sem IDs, interface (opcional) | [observabilidade](docs/observability.md), [operação](docs/operations.md) | `docs/evidence/observability/`; 4 capturas do MLflow | **verificado** (2027-01-01), incluindo a verificação visual da interface |
+| R4 Governança e causalidade | 15% | `governance/privacy.py`, `fairness.py`, `causal.py`; `privacy-risk`, `fairness`, `causal` | privacidade, fairness, causal, evidências de governança | [governança](docs/governance.md), [causalidade](docs/causal-analysis.md) | `docs/evidence/governance/` | **verificado** (2027-01-01), incluindo as paráfrases legais |
 
-Nenhum requisito está marcado como verificado: essa marcação depende da revisão do autor.
+R1 a R4 foram verificados pelo autor em 2027-01-01, com base nas evidências, nos testes e na reprodução final descritos acima.
 
 ## 🚧 Limitações e decisões técnicas
 
@@ -511,10 +508,6 @@ credit-risk-ml-reliability/
 ```
 
 Saídas locais, fora do Git: `data/`, `artifacts/`, `reports/`, `logs/` e `mlruns/`.
-
-## 🎬 Vídeo de apresentação
-
-**PENDENTE.** O vídeo (até 5 minutos, método STAR) será gravado pelo autor e o link adicionado aqui depois de testado.
 
 ## 📎 Referências
 

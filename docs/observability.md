@@ -72,7 +72,7 @@ Teste automatizado opcional: `CREDIT_RISK_UI_SMOKE=1 uv run --offline pytest tes
 
 - A proteção vale para o código do projeto. Quem rodar `mlflow` diretamente, sem as variáveis de telemetria, não está coberto por ela; por isso o comando do UI as inclui.
 - O teste de rede bloqueia sockets em Python (`connect`, `connect_ex`, `getaddrinfo`); não substitui um firewall nem cobre extensões em C que abram conexões por conta própria.
-- A interface web não foi verificada no navegador por mim: confirmar, com a aba Network das ferramentas do desenvolvedor, que só há requisições para `127.0.0.1`.
+- Os testes automatizados não cobrem o navegador: para confirmar que a interface só faz requisições para `127.0.0.1`, use a aba Network das ferramentas do desenvolvedor.
 - SQLite local atende a um usuário e a execuções sequenciais; não é um servidor de tracking para equipe.
 
 ## Execução instrumentada por lote (tarefa 3.2)
